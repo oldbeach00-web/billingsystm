@@ -2,8 +2,11 @@
  * Billing math shared by the invoice, payment and report screens.
  *
  * Must stay in sync with public.create_invoice() in
- * supabase/migrations/20261029000000_remove_gst.sql,
+ * supabase/migrations/20261207000000_per_product_gst.sql,
  * which recomputes these amounts on the server and is authoritative.
+ *
+ * GST is "extra": the selling price excludes GST, and GST is added on top of
+ * each line after its discounts.
  */
 
 /** Rounds to 2 decimals (half away from zero), cancelling float noise first. */
@@ -27,6 +30,8 @@ export interface LineInput {
   quantity: number;
   unit_price: number;
   discount_percentage: number;
+  /** GST % added on top (0 for non-GST items) */
+  tax_rate?: number;
 }
 
 export interface LineAmounts {
@@ -36,7 +41,13 @@ export interface LineAmounts {
   discount_amount: number;
   /** this line's share of the overall (invoice-level) discount */
   overall_discount_share: number;
-  /** gross − line discount − overall discount share (no tax is charged) */
+  /** gross − line discount − overall discount share (value GST is charged on) */
+  taxable_amount: number;
+  /** GST % applied to this line */
+  tax_rate: number;
+  /** GST on this line: taxable × rate */
+  tax_amount: number;
+  /** taxable + GST */
   total_amount: number;
 }
 
@@ -49,12 +60,18 @@ export function computeLineAmounts(
   const discount_amount = round2(gross_amount * (line.discount_percentage / 100));
   const net = round2(gross_amount - discount_amount);
   const overall_discount_share = round2(net * (overallDiscountPct / 100));
-  const total_amount = round2(net - overall_discount_share);
+  const taxable_amount = round2(net - overall_discount_share);
+  const tax_rate = Number(line.tax_rate) || 0;
+  const tax_amount = round2(taxable_amount * (tax_rate / 100));
+  const total_amount = round2(taxable_amount + tax_amount);
 
   return {
     gross_amount,
     discount_amount,
     overall_discount_share,
+    taxable_amount,
+    tax_rate,
+    tax_amount,
     total_amount,
   };
 }
@@ -64,6 +81,10 @@ export interface InvoiceTotals {
   subtotal: number;
   /** total overall discount */
   discount_amount: number;
+  /** value GST is charged on (subtotal − overall discount) */
+  taxable_amount: number;
+  /** total GST */
+  tax_amount: number;
   total_amount: number;
 }
 
@@ -74,9 +95,92 @@ export function computeInvoiceTotals(lines: LineAmounts[]): InvoiceTotals {
   return {
     subtotal: sum((l) => l.gross_amount - l.discount_amount),
     discount_amount: sum((l) => l.overall_discount_share),
+    taxable_amount: sum((l) => l.taxable_amount),
+    tax_amount: sum((l) => l.tax_amount),
     total_amount: sum((l) => l.total_amount),
   };
 }
+
+// ─── GST ──────────────────────────────────────────────────────────────────
+
+/** GST rates a product can carry when "GST applicable" is Yes. */
+export const GST_RATES = [5, 12, 18, 28] as const;
+
+/** GST % for a product: its rate when GST applies, otherwise 0. */
+export function productGstRate(
+  product: { gst_applicable?: boolean | null; tax_rate?: number | null } | null | undefined
+): number {
+  if (!product?.gst_applicable) return 0;
+  return Number(product.tax_rate) || 0;
+}
+
+export type SupplyType = "intra" | "inter";
+
+/** Compares state names loosely: case, spaces and punctuation are ignored. */
+export function normalizeState(state: string | null | undefined): string {
+  return String(state ?? "").toLowerCase().replace(/[^a-z]/g, "");
+}
+
+/**
+ * Intra-state (CGST + SGST) unless both the shop's and the customer's state
+ * are known and differ, in which case it's inter-state (IGST). A customer
+ * without a state is treated as in the shop's state.
+ */
+export function supplyTypeFor(
+  shopState: string | null | undefined,
+  customerState: string | null | undefined
+): SupplyType {
+  const shop = normalizeState(shopState);
+  const cust = normalizeState(customerState);
+  return shop && cust && shop !== cust ? "inter" : "intra";
+}
+
+export interface GstSplit {
+  cgst: number;
+  sgst: number;
+  igst: number;
+}
+
+/** Splits a GST amount: half CGST + half SGST within the state, else all IGST. */
+export function splitGst(taxAmount: number, supplyType: SupplyType | null | undefined): GstSplit {
+  const tax = round2(Number(taxAmount) || 0);
+  if (supplyType === "inter") return { cgst: 0, sgst: 0, igst: tax };
+  const cgst = round2(tax / 2);
+  return { cgst, sgst: round2(tax - cgst), igst: 0 };
+}
+
+export interface GstRateRow {
+  rate: number;
+  taxable_amount: number;
+  tax_amount: number;
+}
+
+/** Taxable value and GST per rate, for the GST summary on an invoice. */
+export function gstByRate(
+  lines: { tax_rate: number; tax_amount: number; taxable_amount: number }[]
+): GstRateRow[] {
+  const map = new Map<number, GstRateRow>();
+  for (const l of lines) {
+    const rate = Number(l.tax_rate) || 0;
+    if (rate <= 0) continue;
+    const row = map.get(rate) ?? { rate, taxable_amount: 0, tax_amount: 0 };
+    row.taxable_amount = round2(row.taxable_amount + Number(l.taxable_amount));
+    row.tax_amount = round2(row.tax_amount + Number(l.tax_amount));
+    map.set(rate, row);
+  }
+  return [...map.values()].sort((a, b) => a.rate - b.rate);
+}
+
+/** Indian states and union territories, for the shop and customer state pickers. */
+export const INDIAN_STATES = [
+  "Andaman and Nicobar Islands", "Andhra Pradesh", "Arunachal Pradesh", "Assam",
+  "Bihar", "Chandigarh", "Chhattisgarh", "Dadra and Nagar Haveli and Daman and Diu",
+  "Delhi", "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jammu and Kashmir",
+  "Jharkhand", "Karnataka", "Kerala", "Ladakh", "Lakshadweep", "Madhya Pradesh",
+  "Maharashtra", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha",
+  "Puducherry", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu", "Telangana",
+  "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal",
+] as const;
 
 export type PaymentStatus = "paid" | "partially_paid" | "due";
 

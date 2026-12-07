@@ -82,8 +82,10 @@ export interface Product {
   category_id: string | null;
   unit_price: number;
   cost_price: number;
-  /** Legacy GST rate: ignored when billing; new products store 0 */
+  /** GST % (5, 12, 18 or 28) when gst_applicable; otherwise not charged */
   tax_rate: number;
+  /** "GST applicable" Yes/No. Defaults to No. */
+  gst_applicable: boolean;
   unit_of_measure: string;
   stock_quantity: number;
   min_stock_level: number;
@@ -125,7 +127,7 @@ export interface Invoice {
   issue_date: string;
   due_date: string;
   subtotal: number;
-  /** GST charged on invoices issued before GST was removed; 0 on new ones */
+  /** Total GST on the invoice (0 when no item carries GST) */
   tax_amount: number;
   discount_amount: number;
   total_amount: number;
@@ -133,9 +135,9 @@ export interface Invoice {
   amount_due: number;
   notes: string | null;
   terms: string | null;
-  /** Legacy GST place of supply; only set on older invoices */
+  /** State the supply was billed to (customer's state, else the shop's) */
   place_of_supply?: string | null;
-  /** Legacy GST supply type; only set on older invoices */
+  /** 'intra' = CGST + SGST, 'inter' = IGST */
   supply_type?: "intra" | "inter" | null;
   created_by: string;
   created_at: string;
@@ -149,12 +151,12 @@ export interface InvoiceItem {
   id: string;
   invoice_id: string;
   product_id: string | null;
-  /** Legacy HSN/SAC snapshot; only set on older invoices */
+  /** HSN/SAC snapshot taken from the product at the time of sale */
   hsn_sac?: string | null;
   description: string;
   quantity: number;
   unit_price: number;
-  /** Legacy GST on older invoices; 0 on new ones */
+  /** GST % charged on this line (0 for non-GST items) */
   tax_rate: number;
   tax_amount: number;
   discount_percentage: number;
@@ -287,6 +289,7 @@ export type Database = {
           unit_price?: number;
           cost_price?: number;
           tax_rate?: number;
+          gst_applicable?: boolean;
           unit_of_measure?: string;
           stock_quantity?: number;
           min_stock_level?: number;
@@ -306,6 +309,7 @@ export type Database = {
           unit_price?: number;
           cost_price?: number;
           tax_rate?: number;
+          gst_applicable?: boolean;
           unit_of_measure?: string;
           stock_quantity?: number;
           min_stock_level?: number;

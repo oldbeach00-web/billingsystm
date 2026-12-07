@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { db } from "@/lib/db";
 import { X, Printer } from "lucide-react";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
-import { amountInWords } from "@/lib/billing";
+import { amountInWords, round2, splitGst } from "@/lib/billing";
 import type {
   Invoice,
   Customer,
@@ -19,6 +19,8 @@ export interface ShopDetails {
   phone: string;
   email: string;
   logo?: string;
+  /** Printed on invoices that charge GST */
+  gstin?: string;
   footer?: string;
   terms?: string;
 }
@@ -55,7 +57,7 @@ type PrintItem = InvoiceItem & { product?: Product };
 
 // Everything taken off the line: its own discount plus its share of any
 // overall bill discount, so Qty × Rate − Discount = Total on every row.
-// Older GST invoices stored tax inside the total, so it's added back first.
+// GST is added after the discounts, so it's taken out of the total first.
 function lineDiscount(item: PrintItem): number {
   const gross = Number(item.quantity) * Number(item.unit_price);
   const net = Number(item.total_amount) - Number(item.tax_amount || 0);
@@ -127,6 +129,7 @@ export function A4InvoicePrint({
             settingsMap.shop_email || DEFAULT_SHOP_DETAILS.email
           ),
           logo: String(settingsMap.shop_logo || ""),
+          gstin: String(settingsMap.shop_gstin || "").trim(),
           footer:
             settingsMap.invoice_footer != null
               ? String(settingsMap.invoice_footer)
@@ -233,9 +236,14 @@ export function A4InvoicePrint({
     ? 0
     : Number(invoice.amount_due ?? Math.max(0, totalAmt - paidAmt));
 
-  // Invoices are no longer taxed. Invoices issued while GST was charged keep
-  // their stored tax so their totals still add up exactly as billed.
-  const legacyTax = Number(invoice.tax_amount || 0);
+  // GST is added on top of the discounted amount: CGST + SGST within the
+  // shop's state, IGST across states (invoice.supply_type, set when billed).
+  const gstTotal = Number(invoice.tax_amount || 0);
+  const hasGst = gstTotal > 0;
+  const gst = splitGst(gstTotal, invoice.supply_type);
+  const taxableAmt = round2(
+    Number(invoice.subtotal || 0) - Number(invoice.discount_amount || 0)
+  );
 
   const missingShopDetails = [
     !shopDetails.name && "shop name",
@@ -375,12 +383,18 @@ export function A4InvoicePrint({
                               .join(" | ")}
                           </p>
                         )}
+
+                        {hasGst && shopDetails.gstin && (
+                          <p className="text-xs font-semibold text-gray-700">
+                            GSTIN: {shopDetails.gstin}
+                          </p>
+                        )}
                         </div>
                       </div>
 
                       <div className="text-right">
                         <h2 className="text-2xl font-bold text-gray-900 tracking-wider">
-                          {isDraft ? "DRAFT" : "INVOICE"}
+                          {isDraft ? "DRAFT" : hasGst ? "TAX INVOICE" : "INVOICE"}
                         </h2>
 
                         {isDraft && (
@@ -440,6 +454,12 @@ export function A4InvoicePrint({
                             Address: {invoice.customer.billing_address}
                           </p>
                         )}
+
+                        {hasGst && invoice.place_of_supply && (
+                          <p className="text-gray-600 mt-0.5">
+                            Place of supply: {invoice.place_of_supply}
+                          </p>
+                        )}
                       </div>
 
                       <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-xs flex flex-col justify-between">
@@ -491,6 +511,9 @@ export function A4InvoicePrint({
                             <th className="py-2 px-2 text-left w-14">Unit</th>
                             <th className="py-2 px-2 text-right w-24">Rate</th>
                             <th className="py-2 px-2 text-right w-24">Discount</th>
+                            {hasGst && (
+                              <th className="py-2 px-2 text-right w-24">GST</th>
+                            )}
                             <th className="py-2 px-2 text-right w-28">Total</th>
                           </tr>
                         </thead>
@@ -534,6 +557,14 @@ export function A4InvoicePrint({
                                     {discount > 0 ? formatCurrency(discount) : "—"}
                                   </td>
 
+                                  {hasGst && (
+                                    <td className="py-1.5 px-2 text-right text-gray-700 whitespace-nowrap">
+                                      {Number(item.tax_rate) > 0
+                                        ? `${Number(item.tax_rate)}% · ${formatCurrency(Number(item.tax_amount))}`
+                                        : "—"}
+                                    </td>
+                                  )}
+
                                   <td className="py-1.5 px-2 text-right font-bold text-gray-900">
                                     {formatCurrency(Number(item.total_amount))}
                                   </td>
@@ -543,7 +574,7 @@ export function A4InvoicePrint({
                           ) : (
                             <tr>
                               <td
-                                colSpan={7}
+                                colSpan={hasGst ? 8 : 7}
                                 className="py-4 text-center text-gray-400"
                               >
                                 No line items found.
@@ -588,16 +619,48 @@ export function A4InvoicePrint({
                               </tr>
                             )}
 
-                            {legacyTax > 0 && (
-                              <tr>
-                                <td className="text-gray-600 font-medium">
-                                  Tax (as billed):
-                                </td>
-
-                                <td className="text-right font-semibold">
-                                  {formatCurrency(legacyTax)}
-                                </td>
-                              </tr>
+                            {hasGst && (
+                              <>
+                                <tr>
+                                  <td className="text-gray-600 font-medium">
+                                    Taxable Amount:
+                                  </td>
+                                  <td className="text-right font-semibold">
+                                    {formatCurrency(taxableAmt)}
+                                  </td>
+                                </tr>
+                                {invoice.supply_type === "inter" ? (
+                                  <tr>
+                                    <td className="text-gray-600 font-medium">IGST:</td>
+                                    <td className="text-right font-semibold">
+                                      {formatCurrency(gst.igst)}
+                                    </td>
+                                  </tr>
+                                ) : (
+                                  <>
+                                    <tr>
+                                      <td className="text-gray-600 font-medium">CGST:</td>
+                                      <td className="text-right font-semibold">
+                                        {formatCurrency(gst.cgst)}
+                                      </td>
+                                    </tr>
+                                    <tr>
+                                      <td className="text-gray-600 font-medium">SGST:</td>
+                                      <td className="text-right font-semibold">
+                                        {formatCurrency(gst.sgst)}
+                                      </td>
+                                    </tr>
+                                  </>
+                                )}
+                                <tr>
+                                  <td className="text-gray-600 font-medium">
+                                    Total GST:
+                                  </td>
+                                  <td className="text-right font-semibold">
+                                    {formatCurrency(gstTotal)}
+                                  </td>
+                                </tr>
+                              </>
                             )}
 
                             <tr className="border-t border-gray-300 font-bold bg-white text-sm">

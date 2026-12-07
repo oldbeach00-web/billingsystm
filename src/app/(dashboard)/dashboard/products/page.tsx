@@ -285,6 +285,9 @@ export default function ProductsPage() {
                     <span className="text-sm font-medium text-gray-900 dark:text-white">
                       {formatCurrency(prod.unit_price)}
                     </span>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      {prod.gst_applicable ? `+ ${Number(prod.tax_rate)}% GST` : "No GST"}
+                    </p>
                   </td>
 
                   <td className="px-6 py-4 whitespace-nowrap text-right">

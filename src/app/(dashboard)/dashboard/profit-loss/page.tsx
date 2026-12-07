@@ -32,6 +32,8 @@ interface BilledInvoice {
   id: string;
   issue_date: string;
   total_amount: number;
+  /** GST on the bill: collected for the government, so not income */
+  tax_amount: number;
   status: string;
 }
 
@@ -101,8 +103,11 @@ export default function ProfitLossPage() {
 
   // Accrual view: what was billed, whether or not it has been paid yet
   const accrual = useMemo(() => {
+    const billed = data.invoices.filter((i) => inRange(i.issue_date, from, to));
+    // Sales are counted without GST; the GST is shown on its own line
+    const gst = round2(billed.reduce((s, i) => s + Number(i.tax_amount || 0), 0));
     const sales = round2(
-      data.invoices.filter((i) => inRange(i.issue_date, from, to)).reduce((s, i) => s + Number(i.total_amount), 0)
+      billed.reduce((s, i) => s + Number(i.total_amount) - Number(i.tax_amount || 0), 0)
     );
     const purchases = round2(
       data.bills.filter((b) => inRange(b.bill_date, from, to)).reduce((s, b) => s + b.amount, 0)
@@ -116,6 +121,7 @@ export default function ProfitLossPage() {
     const all = computeProfitAndLoss(data.ledger, data.entries, from, to, "all");
     return {
       sales,
+      gst,
       otherIncome: all.otherIncome,
       purchases,
       salaries,
@@ -229,7 +235,7 @@ export default function ProfitLossPage() {
                   yet collected or paid. Other income and expenses are by entry date.
                 </p>
                 <div className="text-gray-700 dark:text-gray-300">
-                  <Row label="Sales billed" amount={accrual.sales} />
+                  <Row label="Sales billed (excluding GST)" amount={accrual.sales} />
                   <Row label="Other income" amount={accrual.otherIncome} />
                   <Row label="Purchases billed by suppliers" amount={accrual.purchases} negative />
                   <Row label="Staff salaries" amount={accrual.salaries} negative />
@@ -240,6 +246,12 @@ export default function ProfitLossPage() {
                     negative={accrual.net < 0}
                     strong
                   />
+                  {accrual.gst > 0 && (
+                    <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                      GST billed in this period: {formatCurrency(accrual.gst)}. It is owed to the
+                      government, so it is not counted as income.
+                    </p>
+                  )}
                 </div>
               </div>
             </div>

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { WALK_IN_NAME, findWalkInCustomerIds } from "@/lib/walkIn";
+import { INDIAN_STATES } from "@/lib/billing";
 
 interface WalkInSummary {
   bills: number;
@@ -101,6 +102,7 @@ export default function CustomersPage() {
     name: "",
     phone: "",
     billing_address: "",
+    state: "",
     email: "",
     notes: "",
   });
@@ -185,6 +187,7 @@ export default function CustomersPage() {
         name: customer.name || "",
         phone: customer.phone || "",
         billing_address: customer.billing_address || "",
+        state: customer.state || "",
         email: customer.email || "",
         notes: customer.notes || "",
       });
@@ -194,6 +197,7 @@ export default function CustomersPage() {
         name: "",
         phone: "",
         billing_address: "",
+        state: "",
         email: "",
         notes: "",
       });
@@ -227,6 +231,8 @@ export default function CustomersPage() {
       name: formData.name.trim(),
       phone: formData.phone.trim() || null,
       billing_address: formData.billing_address.trim() || null,
+      // Decides CGST + SGST (same state as the shop) or IGST (other state)
+      state: formData.state.trim() || null,
       email: formData.email.trim() || null,
       notes: formData.notes.trim() || null,
       country: "India",
@@ -532,6 +538,28 @@ export default function CustomersPage() {
                   className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   placeholder="Complete billing address"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  State (for GST)
+                </label>
+                <select
+                  value={formData.state}
+                  onChange={(e) => setFormData({ ...formData, state: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">Not set (billed as same state as shop)</option>
+                  {formData.state &&
+                    !(INDIAN_STATES as readonly string[]).includes(formData.state) && (
+                      <option value={formData.state}>{formData.state}</option>
+                    )}
+                  {INDIAN_STATES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
