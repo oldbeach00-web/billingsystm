@@ -30,6 +30,7 @@ export function ProductForm({ initialData }: ProductFormProps) {
     stock_quantity: initialData?.stock_quantity?.toString() || "0",
     min_stock_level: initialData?.min_stock_level?.toString() || "0",
     gst_applicable: initialData?.gst_applicable ? "yes" : "no",
+    hsn_sac: initialData?.hsn_sac || "",
     // Older products may hold a rate that's no longer offered; start at 18%
     tax_rate: (GST_RATES as readonly number[]).includes(Number(initialData?.tax_rate))
       ? String(Number(initialData?.tax_rate))
@@ -96,7 +97,15 @@ export function ProductForm({ initialData }: ProductFormProps) {
       // GST extra: the selling price excludes GST. "No" always means 0%.
       gst_applicable: gstApplicable,
       tax_rate: gstApplicable ? Number(formData.tax_rate) : 0,
+      // HSN (goods) / SAC (services) code, copied onto each bill line
+      hsn_sac: formData.hsn_sac.replace(/\s+/g, "") || null,
     };
+
+    if (payload.hsn_sac && !/^\d{4,8}$/.test(payload.hsn_sac)) {
+      setError("HSN / SAC code must be 4 to 8 digits.");
+      setIsSaving(false);
+      return;
+    }
 
     let apiError;
     if (initialData) {
@@ -108,12 +117,30 @@ export function ProductForm({ initialData }: ProductFormProps) {
         .eq("id", initialData.id);
       apiError = updateError;
     } else {
-      const { error: insertError } = await (db.from("products") as { update: (data: unknown) => { eq: (k: string, v: string) => Promise<{error: {message: string} | null}> }, insert: (data: unknown[]) => Promise<{error: {message: string} | null}>, select: (s: string) => { eq: (k: string, v: string) => { single: () => Promise<{data: unknown, error: {message: string} | null}> } } })
+      const openingStock = Math.max(0, parseFloat(formData.stock_quantity) || 0);
+      const { data: created, error: insertError } = await db
+        .from("products")
         .insert([{
           ...payload,
-          stock_quantity: Math.max(0, parseFloat(formData.stock_quantity) || 0),
+          stock_quantity: 0,
           sku: await generateNextSku(getProductCode(formData.name)),
-        }]);
+        }] as never)
+        .select("id")
+        .single();
+      // Opening stock goes through adjust_stock so it shows in the stock history
+      if (!insertError && openingStock > 0 && created) {
+        const { error: stockError } = await db.rpc("adjust_stock", {
+          p_product_id: (created as { id: string }).id,
+          p_change: openingStock,
+          p_movement_type: "purchase",
+          p_notes: "Opening stock",
+        });
+        if (stockError) {
+          setError(`Product saved, but its opening stock was not: ${stockError.message}. Add it on the Stock page.`);
+          setIsSaving(false);
+          return;
+        }
+      }
       apiError = insertError;
     }
 
@@ -300,6 +327,24 @@ export function ProductForm({ initialData }: ProductFormProps) {
                   <option value="no">No (0% GST)</option>
                   <option value="yes">Yes</option>
                 </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  HSN / SAC Code
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  name="hsn_sac"
+                  maxLength={8}
+                  value={formData.hsn_sac}
+                  onChange={handleChange}
+                  placeholder="e.g. 1006"
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Printed on tax invoices (needed on bills to GST-registered customers).
+                </p>
               </div>
               {gstApplicable && (
                 <div>

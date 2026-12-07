@@ -455,6 +455,12 @@ export function A4InvoicePrint({
                           </p>
                         )}
 
+                        {invoice.customer?.gstin && (
+                          <p className="text-gray-600 mt-0.5">
+                            GSTIN: {invoice.customer.gstin}
+                          </p>
+                        )}
+
                         {hasGst && invoice.place_of_supply && (
                           <p className="text-gray-600 mt-0.5">
                             Place of supply: {invoice.place_of_supply}
@@ -533,6 +539,12 @@ export function A4InvoicePrint({
                                     <span className="font-semibold text-gray-900">
                                       {item.description}
                                     </span>
+
+                                    {item.hsn_sac && (
+                                      <span className="text-[10px] text-gray-500">
+                                        {" "}· HSN: {item.hsn_sac}
+                                      </span>
+                                    )}
 
                                     {item.product?.sku && (
                                       <span className="text-[10px] text-gray-500">
