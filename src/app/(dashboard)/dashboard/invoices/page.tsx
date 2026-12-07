@@ -615,6 +615,15 @@ export default function InvoicesPage() {
                           Print / Reprint
                         </button>
 
+                        {status === "draft" && (
+                          <Link
+                            href={`/dashboard/invoices/new?fromDraft=${inv.id}`}
+                            className="ml-2 inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg transition-colors text-xs font-semibold"
+                          >
+                            Make bill
+                          </Link>
+                        )}
+
                         {status !== "cancelled" && (
                           <button
                             onClick={() => handleCancelInvoice(inv)}

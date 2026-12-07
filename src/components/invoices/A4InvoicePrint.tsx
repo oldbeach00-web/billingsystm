@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { X, Printer } from "lucide-react";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { amountInWords, round2, splitGst } from "@/lib/billing";
+import { sampleShopFields } from "@/lib/shopDetails";
 import type {
   Invoice,
   Customer,
@@ -249,6 +250,7 @@ export function A4InvoicePrint({
     !shopDetails.name && "shop name",
     !shopDetails.address && "address",
   ].filter(Boolean) as string[];
+  const sampleDetails = sampleShopFields(shopDetails);
 
   const items = invoice.items ?? [];
   const pages: PrintItem[][] = [];
@@ -324,6 +326,13 @@ export function A4InvoicePrint({
           <div className="px-6 py-3 text-sm bg-amber-50 text-amber-800 border-b border-amber-200">
             This invoice is missing your {missingShopDetails.join(", ")}. Add
             them in Settings before giving it to a customer.
+          </div>
+        )}
+
+        {sampleDetails.length > 0 && (
+          <div className="px-6 py-3 text-sm bg-amber-50 text-amber-800 border-b border-amber-200">
+            Your shop {sampleDetails.join(", ")} {sampleDetails.length > 1 ? "are" : "is"} still the
+            sample value. Enter your real details in Settings before giving bills to customers.
           </div>
         )}
 

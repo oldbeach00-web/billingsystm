@@ -1,5 +1,6 @@
 "use client";
 
+import { isValidGstin } from "@/lib/shopDetails";
 import {  useState, useEffect , useCallback } from "react";
 import Link from "next/link";
 import { db, fetchAllRows } from '@/lib/db';
@@ -228,7 +229,7 @@ export default function CustomersPage() {
     }
 
     const gstin = formData.gstin.trim().toUpperCase();
-    if (gstin && !/^[0-9]{2}[A-Z0-9]{13}$/.test(gstin)) {
+    if (gstin && !isValidGstin(gstin)) {
       setModalError("GSTIN must be 15 characters, e.g. 32ABCDE1234F1Z5.");
       return;
     }

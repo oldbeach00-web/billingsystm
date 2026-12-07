@@ -71,6 +71,32 @@ export interface BillCustomer {
   is_walk_in?: boolean;
 }
 
+/** A saved draft invoice being turned into a bill (it is cancelled once the bill is saved) */
+interface SourceDraft {
+  id: string;
+  invoice_number: string;
+}
+
+type DraftInvoiceRow = {
+  id: string;
+  invoice_number: string;
+  status: string;
+  issue_date: string;
+  due_date: string;
+  notes: string | null;
+  subtotal: number;
+  discount_amount: number;
+  customer: Customer | null;
+  items: {
+    product_id: string | null;
+    description: string;
+    quantity: number;
+    unit_price: number;
+    discount_percentage: number;
+    tax_rate: number;
+  }[];
+};
+
 interface CustomerInsertData {
   id: string;
 }
@@ -146,6 +172,7 @@ export default function NewInvoicePage() {
 
   // Draft persistence
   const [draftRestored, setDraftRestored] = useState(false);
+  const [sourceDraft, setSourceDraft] = useState<SourceDraft | null>(null);
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Bill state
@@ -210,6 +237,71 @@ export default function NewInvoicePage() {
         String((stateRow as { value?: unknown } | null)?.value ?? "").trim()
       );
 
+      // ── Open a saved draft invoice (Invoices → "Make bill") ─────────────
+      const fromDraftId = new URLSearchParams(window.location.search).get("fromDraft");
+      if (fromDraftId) {
+        const { data: draftData, error: draftErr } = await db
+          .from("invoices")
+          .select("id, invoice_number, status, issue_date, due_date, notes, subtotal, discount_amount, customer:customers(*), items:invoice_items(product_id, description, quantity, unit_price, discount_percentage, tax_rate)")
+          .eq("id", fromDraftId)
+          .maybeSingle();
+        if (cancelled) return;
+        const draftInv = draftData as unknown as DraftInvoiceRow | null;
+
+        if (draftErr || !draftInv) {
+          setError("That draft could not be loaded.");
+        } else if (draftInv.status !== "draft") {
+          setError(`Invoice #${draftInv.invoice_number} is not a draft any more.`);
+        } else {
+          const c = draftInv.customer;
+          if (!c || isWalkInCustomer(c)) {
+            setCustomer({ id: null, name: WALK_IN_NAME, phone: "", billing_address: "", is_walk_in: true });
+            setCustomerSearch("");
+          } else {
+            setCustomer({
+              id: c.id,
+              name: c.name,
+              phone: c.phone || "",
+              billing_address: c.billing_address || "",
+              state: c.state || "",
+            });
+            setCustomerSearch(c.name);
+          }
+          setLines(
+            draftInv.items.length > 0
+              ? draftInv.items.map((it) =>
+                  computeLine({
+                    id: crypto.randomUUID(),
+                    product_id: it.product_id,
+                    product: it.product_id
+                      ? loadedProducts.find((pr) => pr.id === it.product_id)
+                      : undefined,
+                    description: it.description,
+                    quantity: Number(it.quantity),
+                    unit_price: Number(it.unit_price),
+                    discount_percentage: Number(it.discount_percentage),
+                    tax_rate: Number(it.tax_rate),
+                  })
+                )
+              : [newLineItem()]
+          );
+          // The draft stores the overall discount as an amount; turn it back into a %
+          const sub = Number(draftInv.subtotal);
+          setGlobalDiscount(
+            sub > 0 ? clampNumber(round2((Number(draftInv.discount_amount) / sub) * 100), 0, 100) : 0
+          );
+          setIssueDate(localDateString());
+          setDueDate(draftInv.due_date);
+          setNotes(draftInv.notes ?? "");
+          setCashInput("0");
+          setUpiInput("0");
+          setSourceDraft({ id: draftInv.id, invoice_number: draftInv.invoice_number });
+          localStorage.removeItem(DRAFT_KEY);
+        }
+        setIsLoading(false);
+        return;
+      }
+
       // ── Restore draft from localStorage ──────────────────────────────────
       try {
         const raw = localStorage.getItem(DRAFT_KEY);
@@ -226,6 +318,7 @@ export default function NewInvoicePage() {
             cashInput?: string;
             upiInput?: string;
             paidAmountInput?: string; // drafts saved before split payments
+            sourceDraft?: SourceDraft | null;
           };
 
           // Re-link product objects from freshly loaded products
@@ -268,6 +361,7 @@ export default function NewInvoicePage() {
           setNotes(saved.notes ?? "");
           setCashInput(saved.cashInput ?? saved.paidAmountInput ?? "0");
           setUpiInput(saved.upiInput ?? "0");
+          setSourceDraft(saved.sourceDraft ?? null);
           setDraftRestored(true);
         }
       } catch {
@@ -304,6 +398,7 @@ export default function NewInvoicePage() {
         notes,
         cashInput,
         upiInput,
+        sourceDraft,
       };
 
       try {
@@ -328,6 +423,7 @@ export default function NewInvoicePage() {
     notes,
     cashInput,
     upiInput,
+    sourceDraft,
     isLoading,
   ]);
 
@@ -356,6 +452,7 @@ export default function NewInvoicePage() {
     setCashInput("0");
     setUpiInput("0");
     setDraftRestored(false);
+    setSourceDraft(null);
     setError(null);
   };
 
@@ -389,8 +486,12 @@ export default function NewInvoicePage() {
 
   // The overall discount is spread across lines. Amounts are rounded to paise
   // per line; the server recomputes them identically in create_invoice().
+  // GST: CGST + SGST within the shop's state, IGST when the customer's state
+  // is set and differs. Mirrors create_invoice() on the server.
+  const supplyType = supplyTypeFor(shopState, customer.is_walk_in ? "" : customer.state);
+
   const pricedLines: BillLineItem[] = lines.map((l) => {
-    const amounts = computeLineAmounts(l, globalDiscount);
+    const amounts = computeLineAmounts(l, globalDiscount, supplyType);
     return {
       ...l,
       tax_amount: amounts.tax_amount,
@@ -401,18 +502,15 @@ export default function NewInvoicePage() {
   const totals = computeInvoiceTotals(
     lines
       .filter((l) => l.description.trim())
-      .map((l) => computeLineAmounts(l, globalDiscount))
+      .map((l) => computeLineAmounts(l, globalDiscount, supplyType))
   );
 
   const subtotal = totals.subtotal;
   const globalDiscountAmt = totals.discount_amount;
   const grandTotal = totals.total_amount;
 
-  // GST: CGST + SGST within the shop's state, IGST when the customer's state
-  // is set and differs. Mirrors create_invoice() on the server.
   const taxableAmount = totals.taxable_amount;
   const gstAmount = totals.tax_amount;
-  const supplyType = supplyTypeFor(shopState, customer.is_walk_in ? "" : customer.state);
   const gstSplit = splitGst(gstAmount, supplyType);
 
   const parsedCash = parseFloat(cashInput);
@@ -757,10 +855,24 @@ export default function NewInvoicePage() {
 
       localStorage.removeItem(DRAFT_KEY);
 
+      // The saved draft this bill came from is replaced: cancel it so it
+      // doesn't stay in the list. (Drafts never moved stock or money.)
+      let draftNote = "";
+      if (sourceDraft) {
+        const { error: cancelErr } = await db.rpc("cancel_invoice", {
+          p_invoice_id: sourceDraft.id,
+          p_reason: `Replaced by ${isDraft ? "draft" : "invoice"} #${created.invoice_number}`,
+          p_refund_payments: false,
+        });
+        draftNote = cancelErr
+          ? ` The old draft #${sourceDraft.invoice_number} could not be removed; cancel it from Invoices.`
+          : ` Draft #${sourceDraft.invoice_number} was replaced.`;
+      }
+
       setSuccessMessage(
         `Invoice #${created.invoice_number} ${
           isDraft ? "saved as draft" : "confirmed & created successfully"
-        }!`
+        }!${draftNote}`
       );
 
       setTimeout(() => {
@@ -880,6 +992,13 @@ export default function NewInvoicePage() {
             </button>
           </div>
         </div>
+
+        {sourceDraft && (
+          <div className="p-3 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 rounded-lg text-sm">
+            Making a bill from draft #{sourceDraft.invoice_number}. Check the items and payment, then
+            confirm. The draft is removed once this bill is saved.
+          </div>
+        )}
 
         {draftRestored && (
           <div className="p-3 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-700 rounded-lg flex items-center justify-between text-sm">
@@ -1335,8 +1454,28 @@ export default function NewInvoicePage() {
                                 ) || 0
                               )
                             }
-                            className="w-full px-2 py-1.5 text-sm text-right border border-gray-200 dark:border-gray-600 rounded dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                            className={cn(
+                              "w-full px-2 py-1.5 text-sm text-right border rounded dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500",
+                              line.product &&
+                                Number(line.unit_price) !== Number(line.product.unit_price)
+                                ? "border-amber-400 bg-amber-50 dark:border-amber-500"
+                                : "border-gray-200 dark:border-gray-600"
+                            )}
                           />
+                          {/* A changed price is allowed (bargaining, offers) but made visible */}
+                          {line.product &&
+                            Number(line.unit_price) !== Number(line.product.unit_price) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateLine(line.id, "unit_price", Number(line.product?.unit_price ?? 0))
+                                }
+                                className="mt-0.5 block w-full text-right text-[10px] text-amber-700 dark:text-amber-400 hover:underline"
+                                title="Reset to the product's price"
+                              >
+                                List {formatCurrency(Number(line.product.unit_price))} ↺
+                              </button>
+                            )}
                         </td>
 
                         <td className="py-2 px-1">

@@ -6,7 +6,9 @@
  * which recomputes these amounts on the server and is authoritative.
  *
  * GST is "extra": the selling price excludes GST, and GST is added on top of
- * each line after its discounts.
+ * each line after its discounts. Within the shop's state the GST is CGST + SGST
+ * at half the rate each, each rounded to paise, so the two halves are always
+ * equal; across states it is IGST at the full rate.
  */
 
 /** Rounds to 2 decimals (half away from zero), cancelling float noise first. */
@@ -54,7 +56,8 @@ export interface LineAmounts {
 /** Computes one line: line discount first, then its share of the overall discount. */
 export function computeLineAmounts(
   line: LineInput,
-  overallDiscountPct = 0
+  overallDiscountPct = 0,
+  supplyType: SupplyType = "intra"
 ): LineAmounts {
   const gross_amount = round2(line.quantity * line.unit_price);
   const discount_amount = round2(gross_amount * (line.discount_percentage / 100));
@@ -62,7 +65,11 @@ export function computeLineAmounts(
   const overall_discount_share = round2(net * (overallDiscountPct / 100));
   const taxable_amount = round2(net - overall_discount_share);
   const tax_rate = Number(line.tax_rate) || 0;
-  const tax_amount = round2(taxable_amount * (tax_rate / 100));
+  // CGST = SGST = taxable × rate/2, each rounded; IGST = taxable × rate
+  const tax_amount =
+    supplyType === "inter"
+      ? round2(taxable_amount * (tax_rate / 100))
+      : round2(2 * round2(taxable_amount * (tax_rate / 200)));
   const total_amount = round2(taxable_amount + tax_amount);
 
   return {

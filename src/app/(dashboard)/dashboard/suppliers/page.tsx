@@ -522,7 +522,7 @@ export default function SuppliersPage() {
               <Field label="Paid on"><input type="date" required value={payForm.payment_date} onChange={(e) => setPayForm({ ...payForm, payment_date: e.target.value })} className={inputClass} /></Field>
             </div>
             <Field label="Payment mode"><ModeSelect value={payForm.payment_mode} onChange={(m) => setPayForm({ ...payForm, payment_mode: m, account_id: initialAccountId(accounts, m) })} /></Field>
-            <Field label="Account"><AccountSelect accounts={accounts} mode={payForm.payment_mode} value={payForm.account_id} onChange={(id) => setPayForm({ ...payForm, account_id: id })} /></Field>
+            <Field label="Account"><AccountSelect accounts={accounts} mode={payForm.payment_mode} value={payForm.account_id} onChange={(id) => setPayForm({ ...payForm, account_id: id })} outgoing={parseFloat(payForm.amount) || 0} /></Field>
             <Field label="Reference (UPI ref / cheque no.)"><input value={payForm.reference} onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} className={inputClass} /></Field>
             <Field label="Notes"><input value={payForm.notes} onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })} className={inputClass} /></Field>
             <div className="flex justify-end gap-2 pt-2">

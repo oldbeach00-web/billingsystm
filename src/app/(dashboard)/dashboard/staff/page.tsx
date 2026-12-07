@@ -401,7 +401,7 @@ export default function StaffPage() {
               <ModeSelect value={payForm.payment_mode} onChange={(m) => setPayForm({ ...payForm, payment_mode: m, account_id: initialAccountId(accounts, m) })} />
             </Field>
             <Field label="Account">
-              <AccountSelect accounts={accounts} mode={payForm.payment_mode} value={payForm.account_id} onChange={(id) => setPayForm({ ...payForm, account_id: id })} />
+              <AccountSelect accounts={accounts} mode={payForm.payment_mode} value={payForm.account_id} onChange={(id) => setPayForm({ ...payForm, account_id: id })} outgoing={parseFloat(payForm.amount) || 0} />
             </Field>
             <Field label="Notes">
               <input value={payForm.notes} onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })} className={inputClass} placeholder="e.g. advance, bonus" />

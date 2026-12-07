@@ -320,7 +320,7 @@ export default function IncomeExpensePage() {
               <ModeSelect value={form.payment_mode} onChange={(m) => setForm({ ...form, payment_mode: m, account_id: initialAccountId(accounts, m) })} />
             </Field>
             <Field label="Account">
-              <AccountSelect accounts={accounts} mode={form.payment_mode} value={form.account_id} onChange={(id) => setForm({ ...form, account_id: id })} />
+              <AccountSelect accounts={accounts} mode={form.payment_mode} value={form.account_id} onChange={(id) => setForm({ ...form, account_id: id })} outgoing={form.entry_type === "expense" && !editing ? parseFloat(form.amount) || 0 : undefined} />
             </Field>
             <Field label="Reference (UPI ref / cheque no.)">
               <input value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} className={inputClass} />

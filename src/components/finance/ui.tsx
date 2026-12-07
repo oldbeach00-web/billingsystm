@@ -1,10 +1,12 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { X, AlertCircle, Loader2 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
 import {
   PAYMENT_MODES,
+  fdb,
   modeLabel,
   type FinanceAccount,
   type PaymentMode,
@@ -140,16 +142,52 @@ export function ModeSelect({
  * when no active account of the mode exists it shows how to add one and the
  * form must not be saved (see `canSave`).
  */
+/**
+ * Warns (without blocking) when paying `outgoing` from the chosen account would
+ * take its balance below zero, e.g. more cash paid out than Cash in Hand holds.
+ */
+function LowBalanceWarning({ accountId, outgoing }: { accountId: string; outgoing: number }) {
+  const [balance, setBalance] = useState<{ id: string; value: number } | null>(null);
+
+  useEffect(() => {
+    if (!accountId) return;
+    let cancelled = false;
+    fdb("account_balances")
+      .select("balance")
+      .eq("id", accountId)
+      .maybeSingle()
+      .then(({ data }: { data: { balance: number } | null }) => {
+        if (!cancelled && data) setBalance({ id: accountId, value: Number(data.balance) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId]);
+
+  if (!balance || balance.id !== accountId || !(outgoing > 0)) return null;
+  const after = Math.round((balance.value - outgoing) * 100) / 100;
+  if (after >= 0) return null;
+  return (
+    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+      This account holds {formatCurrency(balance.value)}; after this payment it would show{" "}
+      {formatCurrency(after)}. Check the amount, or record the money that came in first.
+    </p>
+  );
+}
+
 export function AccountSelect({
   accounts,
   mode,
   value,
   onChange,
+  outgoing,
 }: {
   accounts: FinanceAccount[];
   mode: PaymentMode;
   value: string;
   onChange: (id: string) => void;
+  /** Amount being paid out of the account, to warn before its balance goes negative */
+  outgoing?: number;
 }) {
   const options = accounts.filter((a) => a.kind === mode && a.is_active);
   if (options.length === 0) {
@@ -165,18 +203,21 @@ export function AccountSelect({
     );
   }
   return (
-    <select required value={value} onChange={(e) => onChange(e.target.value)} className={inputClass}>
-      <option value="" disabled>
-        Choose {modeLabel(mode)} account…
-      </option>
-      {options.map((a) => (
-        <option key={a.id} value={a.id}>
-          {a.name}
-          {a.kind === "bank" && a.account_number ? ` · A/c ${a.account_number}` : ""}
-          {a.is_default ? " (default)" : ""}
+    <>
+      <select required value={value} onChange={(e) => onChange(e.target.value)} className={inputClass}>
+        <option value="" disabled>
+          Choose {modeLabel(mode)} account…
         </option>
-      ))}
-    </select>
+        {options.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name}
+            {a.kind === "bank" && a.account_number ? ` · A/c ${a.account_number}` : ""}
+            {a.is_default ? " (default)" : ""}
+          </option>
+        ))}
+      </select>
+      {outgoing !== undefined && <LowBalanceWarning accountId={value} outgoing={outgoing} />}
+    </>
   );
 }
 
