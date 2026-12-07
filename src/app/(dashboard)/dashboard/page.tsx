@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { fetchAllRows } from "@/lib/db";
 import { getServerSupabase } from "@/lib/supabaseServer";
 import { APP_TIME_ZONE, localDateString } from "@/lib/billing";
+import { WALK_IN_NAME } from "@/lib/walkIn";
 import {
   FileText,
   Users,
@@ -98,7 +99,9 @@ export default async function DashboardPage() {
         supabase
           .from("customers")
           .select("id", { count: "exact", head: true })
-          .eq("is_active", true),
+          .eq("is_active", true)
+          // The shared walk-in record isn't a real customer
+          .not("name", "ilike", WALK_IN_NAME),
         fetchAllRows<Product>(() =>
           supabase
             .from("products")

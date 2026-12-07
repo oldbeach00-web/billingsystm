@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { pageTitle } from "@/lib/pageTitles";
 import {
   Menu,
   Bell,
@@ -27,9 +28,12 @@ interface HeaderProps {
 
 export function Header({
   onMobileMenuToggle,
-  title = "Dashboard",
+  title: titleProp,
 }: HeaderProps) {
   const router = useRouter();
+  // Each page's own name (it used to say "Dashboard" everywhere)
+  const pathname = usePathname();
+  const title = titleProp ?? pageTitle(pathname);
 
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
