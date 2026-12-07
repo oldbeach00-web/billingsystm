@@ -1,5 +1,5 @@
 import { formatDate } from "@/lib/utils";
-import { amountInWords } from "@/lib/billing";
+import { amountInWords, splitGst } from "@/lib/billing";
 import type { Customer, Invoice, InvoiceItem, Product } from "@/types/database";
 import type { ShopDetails } from "@/components/invoices/A4InvoicePrint";
 
@@ -85,8 +85,9 @@ export function A5InvoiceSheets({
     ? 0
     : Number(invoice.amount_due ?? Math.max(0, totalAmt - paidAmt));
   const discountAmt = Number(invoice.discount_amount || 0);
-  // Only set on invoices issued while GST was charged
-  const legacyTax = Number(invoice.tax_amount || 0);
+  const gstTotal = Number(invoice.tax_amount || 0);
+  const hasGst = gstTotal > 0;
+  const gst = splitGst(gstTotal, invoice.supply_type);
 
   return (
     <div className="a5-sheets">
@@ -107,10 +108,13 @@ export function A5InvoiceSheets({
                 {shopDetails.phone && (
                   <div className="a5-muted">Phone: {shopDetails.phone}</div>
                 )}
+                {hasGst && shopDetails.gstin && (
+                  <div className="a5-muted">GSTIN: {shopDetails.gstin}</div>
+                )}
               </div>
 
               <div>
-                <div className="a5-title">{isDraft ? "DRAFT" : "INVOICE"}</div>
+                <div className="a5-title">{isDraft ? "DRAFT" : hasGst ? "TAX INVOICE" : "INVOICE"}</div>
                 <table className="a5-meta">
                   <tbody>
                     <tr>
@@ -148,6 +152,7 @@ export function A5InvoiceSheets({
                 <col style={{ width: "10mm" }} />
                 <col style={{ width: "17mm" }} />
                 <col style={{ width: "15mm" }} />
+                {hasGst && <col style={{ width: "9mm" }} />}
                 <col style={{ width: "19mm" }} />
               </colgroup>
               <thead>
@@ -158,6 +163,7 @@ export function A5InvoiceSheets({
                   <th style={{ textAlign: "left" }}>Unit</th>
                   <th className="a5-r">Rate</th>
                   <th className="a5-r">Discount</th>
+                  {hasGst && <th className="a5-r">GST</th>}
                   <th className="a5-r">Total</th>
                 </tr>
               </thead>
@@ -173,6 +179,11 @@ export function A5InvoiceSheets({
                       <td>{(item.product?.unit_of_measure || "").toUpperCase()}</td>
                       <td className="a5-r">{amt(item.unit_price)}</td>
                       <td className="a5-r">{discount > 0 ? amt(discount) : ""}</td>
+                      {hasGst && (
+                        <td className="a5-r">
+                          {Number(item.tax_rate) > 0 ? `${Number(item.tax_rate)}%` : ""}
+                        </td>
+                      )}
                       <td className="a5-r">{amt(item.total_amount)}</td>
                     </tr>
                   );
@@ -199,12 +210,24 @@ export function A5InvoiceSheets({
                           <td>- {amt(discountAmt)}</td>
                         </tr>
                       )}
-                      {legacyTax > 0 && (
-                        <tr>
-                          <td>Tax (as billed) :</td>
-                          <td>{amt(legacyTax)}</td>
-                        </tr>
-                      )}
+                      {hasGst &&
+                        (invoice.supply_type === "inter" ? (
+                          <tr>
+                            <td>IGST :</td>
+                            <td>{amt(gst.igst)}</td>
+                          </tr>
+                        ) : (
+                          <>
+                            <tr>
+                              <td>CGST :</td>
+                              <td>{amt(gst.cgst)}</td>
+                            </tr>
+                            <tr>
+                              <td>SGST :</td>
+                              <td>{amt(gst.sgst)}</td>
+                            </tr>
+                          </>
+                        ))}
                       <tr className="a5-bill">
                         <td>Bill Amount :</td>
                         <td>{amt(totalAmt)}</td>

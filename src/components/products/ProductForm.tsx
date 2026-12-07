@@ -6,6 +6,7 @@ import { db } from '@/lib/db';
 import type { Category, Product } from "@/types/database";
 import { Loader2, ArrowLeft, Save, AlertCircle } from "lucide-react";
 import Link from "next/link";
+import { GST_RATES } from "@/lib/billing";
 
 interface ProductFormProps {
   initialData?: Product;
@@ -28,7 +29,14 @@ export function ProductForm({ initialData }: ProductFormProps) {
     unit_of_measure: initialData?.unit_of_measure || "pcs",
     stock_quantity: initialData?.stock_quantity?.toString() || "0",
     min_stock_level: initialData?.min_stock_level?.toString() || "0",
+    gst_applicable: initialData?.gst_applicable ? "yes" : "no",
+    // Older products may hold a rate that's no longer offered; start at 18%
+    tax_rate: (GST_RATES as readonly number[]).includes(Number(initialData?.tax_rate))
+      ? String(Number(initialData?.tax_rate))
+      : "18",
   });
+
+  const gstApplicable = formData.gst_applicable === "yes";
 
   useEffect(() => {
     db.from("categories").select("*").order("name").then(({ data }: { data: Category[] | null; error: { message: string } | null }) => {
@@ -85,6 +93,9 @@ export function ProductForm({ initialData }: ProductFormProps) {
       cost_price: parseFloat(formData.cost_price) || 0,
       unit_of_measure: formData.unit_of_measure,
       min_stock_level: Math.max(0, parseFloat(formData.min_stock_level) || 0),
+      // GST extra: the selling price excludes GST. "No" always means 0%.
+      gst_applicable: gstApplicable,
+      tax_rate: gstApplicable ? Number(formData.tax_rate) : 0,
     };
 
     let apiError;
@@ -100,8 +111,6 @@ export function ProductForm({ initialData }: ProductFormProps) {
       const { error: insertError } = await (db.from("products") as { update: (data: unknown) => { eq: (k: string, v: string) => Promise<{error: {message: string} | null}> }, insert: (data: unknown[]) => Promise<{error: {message: string} | null}>, select: (s: string) => { eq: (k: string, v: string) => { single: () => Promise<{data: unknown, error: {message: string} | null}> } } })
         .insert([{
           ...payload,
-          // GST is no longer charged; edits leave older products' stored rate untouched
-          tax_rate: 0,
           stock_quantity: Math.max(0, parseFloat(formData.stock_quantity) || 0),
           sku: await generateNextSku(getProductCode(formData.name)),
         }]);
@@ -272,7 +281,45 @@ export function ProductForm({ initialData }: ProductFormProps) {
                   onChange={handleChange}
                   className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
+                {gstApplicable && (
+                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    Price before GST. {formData.tax_rate}% GST is added on the bill.
+                  </p>
+                )}
               </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  GST Applicable
+                </label>
+                <select
+                  name="gst_applicable"
+                  value={formData.gst_applicable}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="no">No (0% GST)</option>
+                  <option value="yes">Yes</option>
+                </select>
+              </div>
+              {gstApplicable && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    GST Rate
+                  </label>
+                  <select
+                    name="tax_rate"
+                    value={formData.tax_rate}
+                    onChange={handleChange}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    {GST_RATES.map((rate) => (
+                      <option key={rate} value={String(rate)}>
+                        {rate}%
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           </div>
 

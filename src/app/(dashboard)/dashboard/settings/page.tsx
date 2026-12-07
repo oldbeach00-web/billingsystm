@@ -15,6 +15,7 @@ import {
   MapPin,
   Image as ImageIcon,
 } from "lucide-react";
+import { INDIAN_STATES } from "@/lib/billing";
 
 type SettingsFormData = {
   shop_name: string;
@@ -22,6 +23,8 @@ type SettingsFormData = {
   shop_phone: string;
   shop_email: string;
   shop_logo: string;
+  shop_state: string;
+  shop_gstin: string;
   invoice_prefix: string;
   invoice_start_num: string;
   invoice_footer: string;
@@ -41,6 +44,8 @@ const defaultFormData: SettingsFormData = {
   shop_phone: "",
   shop_email: "",
   shop_logo: "",
+  shop_state: "",
+  shop_gstin: "",
   invoice_prefix: "INV-",
   invoice_start_num: "1001",
   invoice_footer: "Thank you for your business!",
@@ -90,6 +95,8 @@ export default function SettingsPage() {
           shop_phone: settingsMap.shop_phone,
           shop_email: settingsMap.shop_email,
           shop_logo: settingsMap.shop_logo,
+          shop_state: settingsMap.shop_state,
+          shop_gstin: settingsMap.shop_gstin,
           invoice_prefix: settingsMap.invoice_prefix,
           invoice_start_num: settingsMap.invoice_start_num,
           invoice_footer: settingsMap.invoice_footer,
@@ -282,6 +289,57 @@ export default function SettingsPage() {
                   placeholder="Street, Area, City, Pincode, State"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Business State (for GST)
+              </label>
+
+              <select
+                value={formData.shop_state}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    shop_state: e.target.value,
+                  })
+                }
+                className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="">Select state</option>
+                {formData.shop_state &&
+                  !(INDIAN_STATES as readonly string[]).includes(formData.shop_state) && (
+                    <option value={formData.shop_state}>{formData.shop_state}</option>
+                  )}
+                {INDIAN_STATES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                Customers in this state pay CGST + SGST; other states pay IGST.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                GSTIN (printed on invoices)
+              </label>
+
+              <input
+                type="text"
+                value={formData.shop_gstin}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    shop_gstin: e.target.value.toUpperCase(),
+                  })
+                }
+                maxLength={15}
+                className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                placeholder="Leave blank if not registered"
+              />
             </div>
 
             <div>

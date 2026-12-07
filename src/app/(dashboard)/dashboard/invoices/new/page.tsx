@@ -22,8 +22,13 @@ import {
   computeInvoiceTotals,
   computeLineAmounts,
   computePaymentStatus,
+  GST_RATES,
+  INDIAN_STATES,
   localDateString,
+  productGstRate,
   round2,
+  splitGst,
+  supplyTypeFor,
   toPaise,
 } from "@/lib/billing";
 import { BillPreview } from "@/components/invoices/BillPreview";
@@ -46,7 +51,12 @@ export interface BillLineItem {
   quantity: number;
   unit_price: number;
   discount_percentage: number;
+  /** GST % added on top: the product's rate, or chosen for a custom line */
+  tax_rate: number;
   discount_amount: number;
+  /** GST on this line (after the overall discount; filled in pricedLines) */
+  tax_amount?: number;
+  /** total including GST */
   total_amount: number;
 }
 
@@ -55,6 +65,8 @@ export interface BillCustomer {
   name: string;
   phone: string;
   billing_address: string;
+  /** Decides CGST + SGST (shop's state or unknown) vs IGST (other state) */
+  state?: string;
   /** Bill goes to the shared walk-in customer record (no details taken) */
   is_walk_in?: boolean;
 }
@@ -75,6 +87,13 @@ function sanitizeLine<T extends BillLineItem | Omit<BillLineItem, "discount_amou
     quantity: clampNumber(Number(line.quantity), 0),
     unit_price: clampNumber(Number(line.unit_price), 0),
     discount_percentage: clampNumber(Number(line.discount_percentage), 0, 100),
+    // A product line always carries the product's own GST setting; a custom
+    // line may pick one of the GST rates (anything else falls back to 0%).
+    tax_rate: line.product
+      ? productGstRate(line.product)
+      : (GST_RATES as readonly number[]).includes(Number(line.tax_rate))
+      ? Number(line.tax_rate)
+      : 0,
   };
 }
 
@@ -102,6 +121,7 @@ function newLineItem(product?: Product): BillLineItem {
     quantity: 1,
     unit_price: product?.unit_price ?? 0,
     discount_percentage: 0,
+    tax_rate: productGstRate(product),
     discount_amount: 0,
     total_amount: 0,
   };
@@ -117,6 +137,8 @@ export default function NewInvoicePage() {
   // Data
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  // Settings → Business State; decides CGST + SGST vs IGST
+  const [shopState, setShopState] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -167,13 +189,14 @@ export default function NewInvoicePage() {
     let cancelled = false;
 
     const loadData = async () => {
-      const [{ data: prods }, { data: custs }] = await Promise.all([
+      const [{ data: prods }, { data: custs }, { data: stateRow }] = await Promise.all([
         fetchAllRows<Product>(() =>
           db.from("products").select("*").eq("is_active", true).order("name")
         ),
         fetchAllRows<Customer>(() =>
           db.from("customers").select("*").eq("is_active", true).order("name")
         ),
+        db.from("settings").select("value").eq("key", "shop_state").maybeSingle(),
       ]);
 
       if (cancelled) return;
@@ -183,6 +206,9 @@ export default function NewInvoicePage() {
 
       setProducts(loadedProducts);
       setCustomers(loadedCustomers);
+      setShopState(
+        String((stateRow as { value?: unknown } | null)?.value ?? "").trim()
+      );
 
       // ── Restore draft from localStorage ──────────────────────────────────
       try {
@@ -208,12 +234,24 @@ export default function NewInvoicePage() {
               ? loadedProducts.find((p) => p.id === l.product_id)
               : undefined;
 
-            return computeLine(
-              freshProduct ? { ...l, product: freshProduct } : l
-            );
+            // Drafts saved before GST have no tax_rate; a product line takes
+            // the product's current GST setting either way.
+            return computeLine({
+              ...l,
+              tax_rate: Number(l.tax_rate) || 0,
+              product: freshProduct ?? (l.product_id ? l.product : undefined),
+            });
           });
 
-          setCustomer(saved.customer);
+          // Refresh the customer's state, which may have been set since
+          const savedCustomer = saved.customer.id
+            ? loadedCustomers.find((c) => c.id === saved.customer.id)
+            : undefined;
+          setCustomer(
+            savedCustomer
+              ? { ...saved.customer, state: savedCustomer.state || "" }
+              : saved.customer
+          );
           setCustomerSearch(
             saved.customerSearch || saved.customer.name
           );
@@ -355,6 +393,7 @@ export default function NewInvoicePage() {
     const amounts = computeLineAmounts(l, globalDiscount);
     return {
       ...l,
+      tax_amount: amounts.tax_amount,
       total_amount: amounts.total_amount,
     };
   });
@@ -368,6 +407,13 @@ export default function NewInvoicePage() {
   const subtotal = totals.subtotal;
   const globalDiscountAmt = totals.discount_amount;
   const grandTotal = totals.total_amount;
+
+  // GST: CGST + SGST within the shop's state, IGST when the customer's state
+  // is set and differs. Mirrors create_invoice() on the server.
+  const taxableAmount = totals.taxable_amount;
+  const gstAmount = totals.tax_amount;
+  const supplyType = supplyTypeFor(shopState, customer.is_walk_in ? "" : customer.state);
+  const gstSplit = splitGst(gstAmount, supplyType);
 
   const parsedCash = parseFloat(cashInput);
   const parsedUpi = parseFloat(upiInput);
@@ -401,6 +447,7 @@ export default function NewInvoicePage() {
       name: c.name,
       phone: c.phone || "",
       billing_address: c.billing_address || "",
+      state: c.state || "",
     });
 
     setCustomerSearch(c.name);
@@ -618,6 +665,7 @@ export default function NewInvoicePage() {
               phone: customer.phone || null,
               billing_address:
                 customer.billing_address || null,
+              state: customer.state || null,
               country: "India",
             },
           ])
@@ -666,6 +714,8 @@ export default function NewInvoicePage() {
         quantity: l.quantity,
         unit_price: l.unit_price,
         discount_percentage: l.discount_percentage,
+        // Only used for custom lines; product lines use the product's GST
+        tax_rate: l.tax_rate,
       }));
 
       const { data: rpcRes, error: rpcErr } = await db.rpc(
@@ -970,6 +1020,38 @@ export default function NewInvoicePage() {
                       />
                     </div>
 
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                        State (for GST)
+                      </label>
+
+                      {customer.id ? (
+                        <input
+                          value={customer.state || "Not set (same state as shop)"}
+                          readOnly
+                          className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
+                        />
+                      ) : (
+                        <select
+                          value={customer.state || ""}
+                          onChange={(e) =>
+                            setCustomer((c) => ({
+                              ...c,
+                              state: e.target.value,
+                            }))
+                          }
+                          className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                          <option value="">Not set (same state as shop)</option>
+                          {INDIAN_STATES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+
                   </div>
                 </div>
               ) : (
@@ -1185,6 +1267,9 @@ export default function NewInvoicePage() {
                       <th className="pb-2 text-right w-20">
                         Disc%
                       </th>
+                      <th className="pb-2 text-right w-20">
+                        GST
+                      </th>
                       <th className="pb-2 text-right w-28">
                         Total
                       </th>
@@ -1274,6 +1359,32 @@ export default function NewInvoicePage() {
                             }
                             className="w-full px-2 py-1.5 text-sm text-right border border-gray-200 dark:border-gray-600 rounded dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
                           />
+                        </td>
+
+                        <td className="py-2 px-1 text-right text-sm text-gray-700 dark:text-gray-300 whitespace-nowrap">
+                          {line.product ? (
+                            line.tax_rate > 0 ? `${line.tax_rate}%` : "No GST"
+                          ) : (
+                            <select
+                              value={String(line.tax_rate)}
+                              onChange={(e) =>
+                                updateLine(
+                                  line.id,
+                                  "tax_rate",
+                                  Number(e.target.value)
+                                )
+                              }
+                              className="w-full px-1 py-1.5 text-sm text-right border border-gray-200 dark:border-gray-600 rounded dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                              title="GST rate for this custom item"
+                            >
+                              <option value="0">0%</option>
+                              {GST_RATES.map((rate) => (
+                                <option key={rate} value={String(rate)}>
+                                  {rate}%
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </td>
 
                         <td className="py-2 pl-1 text-right text-sm font-medium text-gray-900 dark:text-white whitespace-nowrap">
@@ -1426,6 +1537,50 @@ export default function NewInvoicePage() {
                       )}
                     </span>
                   </div>
+                )}
+
+                {gstAmount > 0 && (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-gray-500 dark:text-gray-400">
+                        Taxable Amount
+                      </span>
+                      <span className="text-gray-900 dark:text-white font-medium">
+                        {formatCurrency(taxableAmount)}
+                      </span>
+                    </div>
+                    {supplyType === "inter" ? (
+                      <div className="flex justify-between">
+                        <span className="text-gray-500 dark:text-gray-400">IGST</span>
+                        <span className="text-gray-900 dark:text-white font-medium">
+                          {formatCurrency(gstSplit.igst)}
+                        </span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-gray-500 dark:text-gray-400">CGST</span>
+                          <span className="text-gray-900 dark:text-white font-medium">
+                            {formatCurrency(gstSplit.cgst)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-gray-500 dark:text-gray-400">SGST</span>
+                          <span className="text-gray-900 dark:text-white font-medium">
+                            {formatCurrency(gstSplit.sgst)}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                    <div className="flex justify-between">
+                      <span className="text-gray-500 dark:text-gray-400">
+                        Total GST
+                      </span>
+                      <span className="text-gray-900 dark:text-white font-medium">
+                        {formatCurrency(gstAmount)}
+                      </span>
+                    </div>
+                  </>
                 )}
 
                 {/* Payment Section */}
@@ -1622,6 +1777,9 @@ export default function NewInvoicePage() {
           globalDiscountAmt={
             globalDiscountAmt
           }
+          taxableAmount={taxableAmount}
+          gstAmount={gstAmount}
+          supplyType={supplyType}
           grandTotal={grandTotal}
           paidAmount={paidAmount}
           balanceAmount={balanceAmount}

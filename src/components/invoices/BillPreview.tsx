@@ -3,6 +3,7 @@
 import { useRef } from "react";
 import { X, Printer, CheckCircle, Loader2 } from "lucide-react";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
+import { splitGst, type SupplyType } from "@/lib/billing";
 import type { BillCustomer, BillLineItem } from "@/app/(dashboard)/dashboard/invoices/new/page";
 
 interface BillPreviewProps {
@@ -13,6 +14,9 @@ interface BillPreviewProps {
   lines: BillLineItem[];
   subtotal: number;
   globalDiscountAmt: number;
+  taxableAmount: number;
+  gstAmount: number;
+  supplyType: SupplyType;
   grandTotal: number;
   paidAmount: number;
   balanceAmount: number;
@@ -31,6 +35,9 @@ export function BillPreview({
   lines,
   subtotal,
   globalDiscountAmt,
+  taxableAmount,
+  gstAmount,
+  supplyType,
   grandTotal,
   paidAmount,
   balanceAmount,
@@ -41,6 +48,7 @@ export function BillPreview({
   isSaving,
 }: BillPreviewProps) {
   const printRef = useRef<HTMLDivElement>(null);
+  const gst = splitGst(gstAmount, supplyType);
 
   const handlePrint = () => {
     if (!printRef.current) return;
@@ -148,6 +156,7 @@ export function BillPreview({
                     <th className="px-3 py-3 text-right">Qty</th>
                     <th className="px-3 py-3 text-right">Unit Price</th>
                     <th className="px-3 py-3 text-right">Disc</th>
+                    <th className="px-3 py-3 text-right">GST</th>
                     <th className="px-3 py-3 text-right">Amount</th>
                   </tr>
                 </thead>
@@ -172,6 +181,18 @@ export function BillPreview({
                       <td className="px-3 py-3 text-right text-sm text-gray-700 dark:text-gray-300">
                         {line.discount_percentage > 0 ? `${line.discount_percentage}%` : "—"}
                       </td>
+                      <td className="px-3 py-3 text-right text-sm text-gray-700 dark:text-gray-300 whitespace-nowrap">
+                        {line.tax_rate > 0 ? (
+                          <>
+                            {line.tax_rate}%
+                            <span className="block text-xs text-gray-500">
+                              {formatCurrency(line.tax_amount ?? 0)}
+                            </span>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
                       <td className="px-3 py-3 text-right text-sm font-semibold text-gray-900 dark:text-white">
                         {formatCurrency(line.total_amount)}
                       </td>
@@ -193,6 +214,35 @@ export function BillPreview({
                     <span>Discount</span>
                     <span>- {formatCurrency(globalDiscountAmt)}</span>
                   </div>
+                )}
+                {gstAmount > 0 && (
+                  <>
+                    <div className="flex justify-between text-gray-600 dark:text-gray-400">
+                      <span>Taxable Amount</span>
+                      <span>{formatCurrency(taxableAmount)}</span>
+                    </div>
+                    {supplyType === "inter" ? (
+                      <div className="flex justify-between text-gray-600 dark:text-gray-400">
+                        <span>IGST</span>
+                        <span>{formatCurrency(gst.igst)}</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex justify-between text-gray-600 dark:text-gray-400">
+                          <span>CGST</span>
+                          <span>{formatCurrency(gst.cgst)}</span>
+                        </div>
+                        <div className="flex justify-between text-gray-600 dark:text-gray-400">
+                          <span>SGST</span>
+                          <span>{formatCurrency(gst.sgst)}</span>
+                        </div>
+                      </>
+                    )}
+                    <div className="flex justify-between text-gray-600 dark:text-gray-400">
+                      <span>Total GST</span>
+                      <span>{formatCurrency(gstAmount)}</span>
+                    </div>
+                  </>
                 )}
                 <div className="flex justify-between items-center pt-2 border-t border-gray-200 dark:border-gray-700 font-bold">
                   <span className="text-gray-900 dark:text-white">Total Amount</span>
