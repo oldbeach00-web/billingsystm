@@ -260,6 +260,8 @@ export interface ProfitAndLoss {
   refunds: number;
   /** salesReceived − refunds */
   salesCollected: number;
+  /** GST inside the customer money collected (owed to the government, not income) */
+  gstCollected: number;
   otherIncome: number;
   totalIncome: number;
   supplierPayments: number;
@@ -283,7 +285,9 @@ export function computeProfitAndLoss(
   entries: FinanceEntry[],
   from: string,
   to: string,
-  mode: PaymentMode | "all"
+  mode: PaymentMode | "all",
+  /** Customer payment id → share of it that is GST (invoice tax ÷ invoice total) */
+  gstShareByPayment?: Map<string, number>
 ): ProfitAndLoss {
   const rows = ledger.filter(
     (r) =>
@@ -298,6 +302,13 @@ export function computeProfitAndLoss(
   const salesReceived = sum("customer_payment");
   const refunds = sum("customer_refund");
   const salesCollected = round2(salesReceived - refunds);
+  // Bills are priced GST extra, so part of every customer payment is GST the
+  // shop collected for the government. It is not income.
+  const gstIn = (source: LedgerSource) =>
+    rows
+      .filter((r) => r.source === source)
+      .reduce((s, r) => s + r.amount * (gstShareByPayment?.get(r.source_id) ?? 0), 0);
+  const gstCollected = round2(gstIn("customer_payment") - gstIn("customer_refund"));
   const otherIncome = sum("income");
   const supplierPayments = sum("supplier_payment");
   const salaries = sum("salary");
@@ -310,7 +321,7 @@ export function computeProfitAndLoss(
     categories.set(e.category, round2((categories.get(e.category) ?? 0) + e.amount));
   }
 
-  const totalIncome = round2(salesCollected + otherIncome);
+  const totalIncome = round2(salesCollected - gstCollected + otherIncome);
   const totalExpenses = round2(supplierPayments + salaries + expenses);
 
   const byMode = PAYMENT_MODES.map(({ value }) => {
@@ -324,6 +335,7 @@ export function computeProfitAndLoss(
     salesReceived,
     refunds,
     salesCollected,
+    gstCollected,
     otherIncome,
     totalIncome,
     supplierPayments,

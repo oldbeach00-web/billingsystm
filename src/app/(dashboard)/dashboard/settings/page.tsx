@@ -1,5 +1,6 @@
 "use client";
 
+import { isValidGstin, sampleShopFields } from "@/lib/shopDetails";
 import { useState, useEffect, useCallback } from "react";
 import { db } from "@/lib/db";
 import {
@@ -145,6 +146,12 @@ export default function SettingsPage() {
     const logo = String(formData.shop_logo ?? "").trim();
     if (logo && !/^https:\/\//i.test(logo)) {
       setError("The logo URL must start with https://");
+      return;
+    }
+
+    const gstin = String(formData.shop_gstin ?? "").trim().toUpperCase();
+    if (gstin && !isValidGstin(gstin)) {
+      setError("GSTIN must be 15 characters in the form 32ABCDE1234F1Z5, or left blank.");
       return;
     }
 
@@ -340,6 +347,23 @@ export default function SettingsPage() {
                 className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 placeholder="Leave blank if not registered"
               />
+              {sampleShopFields({
+                gstin: formData.shop_gstin,
+                address: formData.shop_address,
+                phone: formData.shop_phone,
+                email: formData.shop_email,
+              }).length > 0 && (
+                <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                  Your{" "}
+                  {sampleShopFields({
+                    gstin: formData.shop_gstin,
+                    address: formData.shop_address,
+                    phone: formData.shop_phone,
+                    email: formData.shop_email,
+                  }).join(", ")}{" "}
+                  still hold the sample values printed on every bill. Replace them with your real details.
+                </p>
+              )}
             </div>
 
             <div>

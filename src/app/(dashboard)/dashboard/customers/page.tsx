@@ -1,5 +1,6 @@
 "use client";
 
+import { isValidGstin } from "@/lib/shopDetails";
 import {  useState, useEffect , useCallback } from "react";
 import Link from "next/link";
 import { db, fetchAllRows } from '@/lib/db';
@@ -103,6 +104,7 @@ export default function CustomersPage() {
     phone: "",
     billing_address: "",
     state: "",
+    gstin: "",
     email: "",
     notes: "",
   });
@@ -188,6 +190,7 @@ export default function CustomersPage() {
         phone: customer.phone || "",
         billing_address: customer.billing_address || "",
         state: customer.state || "",
+        gstin: customer.gstin || "",
         email: customer.email || "",
         notes: customer.notes || "",
       });
@@ -198,6 +201,7 @@ export default function CustomersPage() {
         phone: "",
         billing_address: "",
         state: "",
+        gstin: "",
         email: "",
         notes: "",
       });
@@ -224,6 +228,12 @@ export default function CustomersPage() {
       }
     }
 
+    const gstin = formData.gstin.trim().toUpperCase();
+    if (gstin && !isValidGstin(gstin)) {
+      setModalError("GSTIN must be 15 characters, e.g. 32ABCDE1234F1Z5.");
+      return;
+    }
+
     setIsSaving(true);
     setModalError(null);
 
@@ -233,6 +243,8 @@ export default function CustomersPage() {
       billing_address: formData.billing_address.trim() || null,
       // Decides CGST + SGST (same state as the shop) or IGST (other state)
       state: formData.state.trim() || null,
+      // Printed on the customer's tax invoices (needed for B2B bills)
+      gstin: gstin || null,
       email: formData.email.trim() || null,
       notes: formData.notes.trim() || null,
       country: "India",
@@ -560,6 +572,20 @@ export default function CustomersPage() {
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  GSTIN (optional, for business customers)
+                </label>
+                <input
+                  type="text"
+                  maxLength={15}
+                  value={formData.gstin}
+                  onChange={(e) => setFormData({ ...formData, gstin: e.target.value.toUpperCase() })}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 uppercase"
+                  placeholder="e.g. 32ABCDE1234F1Z5"
+                />
               </div>
 
               <div>

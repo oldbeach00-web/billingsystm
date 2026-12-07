@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { X, Printer } from "lucide-react";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { amountInWords, round2, splitGst } from "@/lib/billing";
+import { sampleShopFields } from "@/lib/shopDetails";
 import type {
   Invoice,
   Customer,
@@ -249,6 +250,7 @@ export function A4InvoicePrint({
     !shopDetails.name && "shop name",
     !shopDetails.address && "address",
   ].filter(Boolean) as string[];
+  const sampleDetails = sampleShopFields(shopDetails);
 
   const items = invoice.items ?? [];
   const pages: PrintItem[][] = [];
@@ -324,6 +326,13 @@ export function A4InvoicePrint({
           <div className="px-6 py-3 text-sm bg-amber-50 text-amber-800 border-b border-amber-200">
             This invoice is missing your {missingShopDetails.join(", ")}. Add
             them in Settings before giving it to a customer.
+          </div>
+        )}
+
+        {sampleDetails.length > 0 && (
+          <div className="px-6 py-3 text-sm bg-amber-50 text-amber-800 border-b border-amber-200">
+            Your shop {sampleDetails.join(", ")} {sampleDetails.length > 1 ? "are" : "is"} still the
+            sample value. Enter your real details in Settings before giving bills to customers.
           </div>
         )}
 
@@ -455,6 +464,12 @@ export function A4InvoicePrint({
                           </p>
                         )}
 
+                        {invoice.customer?.gstin && (
+                          <p className="text-gray-600 mt-0.5">
+                            GSTIN: {invoice.customer.gstin}
+                          </p>
+                        )}
+
                         {hasGst && invoice.place_of_supply && (
                           <p className="text-gray-600 mt-0.5">
                             Place of supply: {invoice.place_of_supply}
@@ -533,6 +548,12 @@ export function A4InvoicePrint({
                                     <span className="font-semibold text-gray-900">
                                       {item.description}
                                     </span>
+
+                                    {item.hsn_sac && (
+                                      <span className="text-[10px] text-gray-500">
+                                        {" "}· HSN: {item.hsn_sac}
+                                      </span>
+                                    )}
 
                                     {item.product?.sku && (
                                       <span className="text-[10px] text-gray-500">

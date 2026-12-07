@@ -137,6 +137,9 @@ export function A5InvoiceSheets({
               <div className="a5-muted">
                 Phone : {invoice.customer?.phone || ""}
               </div>
+              {invoice.customer?.gstin && (
+                <div className="a5-muted">GSTIN : {invoice.customer.gstin}</div>
+              )}
               {(isDraft || isCancelled) && (
                 <div className="a5-tag">
                   {isDraft ? "Draft, not a valid invoice" : "Cancelled"}
@@ -174,7 +177,10 @@ export function A5InvoiceSheets({
                   return (
                     <tr key={item.id || idx}>
                       <td className="a5-c">{firstSlNo + idx}</td>
-                      <td title={item.description}>{item.description}</td>
+                      <td title={item.description}>
+                        {item.description}
+                        {item.hsn_sac ? ` (HSN ${item.hsn_sac})` : ""}
+                      </td>
                       <td className="a5-r">{qty(item.quantity)}</td>
                       <td>{(item.product?.unit_of_measure || "").toUpperCase()}</td>
                       <td className="a5-r">{amt(item.unit_price)}</td>

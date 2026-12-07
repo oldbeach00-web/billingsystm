@@ -37,8 +37,13 @@ interface BilledInvoice {
   status: string;
 }
 
+interface PaymentTax {
+  id: string;
+  invoice: { total_amount: number; tax_amount: number } | null;
+}
+
 const loadPage = async () => {
-  const [ledger, entries, invoices, bills, salaries] = await Promise.all([
+  const [ledger, entries, invoices, bills, salaries, payments] = await Promise.all([
     loadAll<LedgerRow>("money_ledger", "entry_date"),
     loadAll<FinanceEntry>("finance_entries", "entry_date"),
     loadAll<BilledInvoice>("invoices", "issue_date", true, (q) =>
@@ -46,8 +51,18 @@ const loadPage = async () => {
     ),
     loadAll<SupplierBill>("supplier_bills", "bill_date", true, (q) => q.neq("status", "cancelled")),
     loadAll<SalaryPayment>("salary_payments", "salary_month"),
+    // Each customer payment's invoice, to take the GST out of money received
+    loadAll<PaymentTax>("payments", "id", true, (q) =>
+      q.select("id, invoice:invoices(total_amount, tax_amount)")
+    ),
   ]);
-  return { ledger, entries, invoices, bills, salaries };
+  const gstShare = new Map<string, number>();
+  for (const p of payments) {
+    const total = Number(p.invoice?.total_amount || 0);
+    const tax = Number(p.invoice?.tax_amount || 0);
+    if (total > 0 && tax > 0) gstShare.set(p.id, tax / total);
+  }
+  return { ledger, entries, invoices, bills, salaries, gstShare };
 };
 
 function Row({
@@ -87,6 +102,7 @@ export default function ProfitLossPage() {
     invoices: [] as BilledInvoice[],
     bills: [] as SupplierBill[],
     salaries: [] as SalaryPayment[],
+    gstShare: new Map<string, number>(),
   });
 
   const [from, setFrom] = useState(() => {
@@ -97,7 +113,7 @@ export default function ProfitLossPage() {
   const [mode, setMode] = useState<"all" | PaymentMode>("all");
 
   const pl = useMemo(
-    () => computeProfitAndLoss(data.ledger, data.entries, from, to, mode),
+    () => computeProfitAndLoss(data.ledger, data.entries, from, to, mode, data.gstShare),
     [data, from, to, mode]
   );
 
@@ -180,6 +196,14 @@ export default function ProfitLossPage() {
                 <Row label="Received from customers" amount={pl.salesReceived} />
                 {pl.refunds > 0 && <Row label="Less: refunds on cancelled invoices" amount={pl.refunds} negative indent />}
                 <Row label="Sales collected (net)" amount={pl.salesCollected} />
+                {pl.gstCollected !== 0 && (
+                  <Row
+                    label="Less: GST in these receipts (owed to the government)"
+                    amount={Math.abs(pl.gstCollected)}
+                    negative={pl.gstCollected > 0}
+                    indent
+                  />
+                )}
                 <Row label="Other income" amount={pl.otherIncome} />
                 <Row label="Total income" amount={pl.totalIncome} strong />
 
