@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
-import { GST_RATES, computeLineAmounts, round2, toPaise, type SupplyType } from "@/lib/billing";
+import { GstRateInput } from "@/components/GstRateInput";
+import { computeLineAmounts, round2, toPaise, type SupplyType } from "@/lib/billing";
 import { db } from "@/lib/db";
 import { fdb, initialAccountId, modeLabel, type FinanceAccount, type PaymentMode } from "@/lib/finance";
 import {
@@ -209,9 +210,7 @@ export function CorrectPricesModal({
                       </Field>
                       {kind === "purchase" && (
                         <Field label="GST %">
-                          <select value={e.rate} onChange={(ev) => setEdits({ ...edits, [l.id]: { ...e, rate: Number(ev.target.value) } })} className={inputClass} aria-label="Corrected GST">
-                            {[0, ...GST_RATES].map((r) => <option key={r} value={r}>{r}%</option>)}
-                          </select>
+                          <GstRateInput value={e.rate} onChange={(rate) => setEdits({ ...edits, [l.id]: { ...e, rate } })} className={inputClass} ariaLabel="Corrected GST" />
                         </Field>
                       )}
                     </div>

@@ -17,13 +17,14 @@ import {
   Store,
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
+import { GstRateInput } from "@/components/GstRateInput";
 import {
   clampNumber,
   computeInvoiceTotals,
   computeLineAmounts,
   computePaymentStatus,
-  GST_RATES,
   INDIAN_STATES,
+  isValidGstRate,
   localDateString,
   productGstRate,
   round2,
@@ -114,10 +115,10 @@ function sanitizeLine<T extends BillLineItem | Omit<BillLineItem, "discount_amou
     unit_price: clampNumber(Number(line.unit_price), 0),
     discount_percentage: clampNumber(Number(line.discount_percentage), 0, 100),
     // A product line always carries the product's own GST setting; a custom
-    // line may pick one of the GST rates (anything else falls back to 0%).
+    // line may use any rate from 0 to 100% (anything else falls back to 0%).
     tax_rate: line.product
       ? productGstRate(line.product)
-      : (GST_RATES as readonly number[]).includes(Number(line.tax_rate))
+      : isValidGstRate(Number(line.tax_rate))
       ? Number(line.tax_rate)
       : 0,
   };
@@ -1504,25 +1505,14 @@ export default function NewInvoicePage() {
                           {line.product ? (
                             line.tax_rate > 0 ? `${line.tax_rate}%` : "No GST"
                           ) : (
-                            <select
-                              value={String(line.tax_rate)}
-                              onChange={(e) =>
-                                updateLine(
-                                  line.id,
-                                  "tax_rate",
-                                  Number(e.target.value)
-                                )
+                            <GstRateInput
+                              value={Number(line.tax_rate)}
+                              onChange={(rate) =>
+                                updateLine(line.id, "tax_rate", rate)
                               }
-                              className="w-full px-1 py-1.5 text-sm text-right border border-gray-200 dark:border-gray-600 rounded dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                              title="GST rate for this custom item"
-                            >
-                              <option value="0">0%</option>
-                              {GST_RATES.map((rate) => (
-                                <option key={rate} value={String(rate)}>
-                                  {rate}%
-                                </option>
-                              ))}
-                            </select>
+                              className="w-full px-1 py-1.5 text-sm border border-gray-200 dark:border-gray-600 rounded dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                              ariaLabel="GST rate for this custom item"
+                            />
                           )}
                         </td>
 

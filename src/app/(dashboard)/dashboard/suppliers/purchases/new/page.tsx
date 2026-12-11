@@ -5,8 +5,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Plus, Search, Trash2 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
+import { GstRateInput } from "@/components/GstRateInput";
 import {
-  GST_RATES,
   computeLineAmounts,
   localDateString,
   productGstRate,
@@ -392,9 +392,7 @@ function NewPurchaseInvoice() {
                       <td className="px-2 py-2 w-28"><input type="number" min="0" step="0.01" value={l.unit_cost} onChange={(e) => setLine(l.key, { unit_cost: e.target.value })} className={cn(inputClass, "text-right")} aria-label="Cost per unit" /></td>
                       <td className="px-2 py-2 w-20"><input type="number" min="0" max="100" step="0.01" value={l.discount_percentage} onChange={(e) => setLine(l.key, { discount_percentage: e.target.value })} className={cn(inputClass, "text-right")} aria-label="Discount percent" /></td>
                       <td className="px-2 py-2 w-24">
-                        <select value={l.tax_rate} onChange={(e) => setLine(l.key, { tax_rate: Number(e.target.value) })} className={inputClass} aria-label="GST percent">
-                          {[0, ...GST_RATES].map((r) => <option key={r} value={r}>{r}%</option>)}
-                        </select>
+                        <GstRateInput value={l.tax_rate} onChange={(rate) => setLine(l.key, { tax_rate: rate })} className={inputClass} ariaLabel="GST percent" />
                       </td>
                       <td className="px-2 py-2 text-right whitespace-nowrap">{formatCurrency(a.taxable_amount)}</td>
                       <td className="px-2 py-2 text-right whitespace-nowrap">{formatCurrency(a.tax_amount)}</td>

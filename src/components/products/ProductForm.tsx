@@ -7,7 +7,8 @@ import { db } from '@/lib/db';
 import type { Category, Product } from "@/types/database";
 import { Loader2, ArrowLeft, Save, AlertCircle } from "lucide-react";
 import Link from "next/link";
-import { GST_RATES } from "@/lib/billing";
+import { isValidGstRate } from "@/lib/billing";
+import { GstRateInput } from "@/components/GstRateInput";
 
 interface ProductFormProps {
   initialData?: Product;
@@ -32,8 +33,8 @@ export function ProductForm({ initialData }: ProductFormProps) {
     min_stock_level: initialData?.min_stock_level?.toString() || "0",
     gst_applicable: initialData?.gst_applicable ? "yes" : "no",
     hsn_sac: initialData?.hsn_sac || "",
-    // Older products may hold a rate that's no longer offered; start at 18%
-    tax_rate: (GST_RATES as readonly number[]).includes(Number(initialData?.tax_rate))
+    // Keep the product's own rate; a new product (or one without GST) starts at 18%
+    tax_rate: isValidGstRate(Number(initialData?.tax_rate), { allowZero: false })
       ? String(Number(initialData?.tax_rate))
       : "18",
   });
@@ -363,18 +364,15 @@ export function ProductForm({ initialData }: ProductFormProps) {
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                     GST Rate
                   </label>
-                  <select
-                    name="tax_rate"
-                    value={formData.tax_rate}
-                    onChange={handleChange}
+                  <GstRateInput
+                    value={Number(formData.tax_rate)}
+                    onChange={(rate) => setFormData((f) => ({ ...f, tax_rate: String(rate) }))}
+                    allowZero={false}
                     className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    {GST_RATES.map((rate) => (
-                      <option key={rate} value={String(rate)}>
-                        {rate}%
-                      </option>
-                    ))}
-                  </select>
+                  />
+                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    Type any rate (e.g. 0.25, 3, 18, 40) or pick a common one.
+                  </p>
                 </div>
               )}
             </div>

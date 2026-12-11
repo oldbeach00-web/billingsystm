@@ -110,8 +110,16 @@ export function computeInvoiceTotals(lines: LineAmounts[]): InvoiceTotals {
 
 // ─── GST ──────────────────────────────────────────────────────────────────
 
-/** GST rates a product can carry when "GST applicable" is Yes. */
-export const GST_RATES = [5, 12, 18, 28] as const;
+/** Common GST rates offered as suggestions; any rate from 0 to 100% with up
+ *  to two decimals can be typed (matches private.valid_gst_rate in the DB). */
+export const GST_RATE_SUGGESTIONS = [0.1, 0.25, 1, 1.5, 3, 5, 12, 18, 28, 40] as const;
+
+/** True for a GST % from 0 to 100 with at most two decimals. */
+export function isValidGstRate(rate: number, { allowZero = true } = {}): boolean {
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) return false;
+  if (!allowZero && rate === 0) return false;
+  return Math.abs(rate * 100 - Math.round(rate * 100)) < 1e-9;
+}
 
 /** GST % for a product: its rate when GST applies, otherwise 0. */
 export function productGstRate(
