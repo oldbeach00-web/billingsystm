@@ -19,6 +19,7 @@ import {
   UserCog,
   Landmark,
   Truck,
+  ShoppingCart,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -94,6 +95,11 @@ const navItems: NavItem[] = [
     label: "Suppliers",
     href: "/dashboard/suppliers",
     icon: Truck,
+  },
+  {
+    label: "Purchase Invoices",
+    href: "/dashboard/suppliers/purchases",
+    icon: ShoppingCart,
   },
   {
     label: "Reports",
@@ -175,10 +181,12 @@ export function Sidebar({
       <nav className="flex-1 overflow-y-auto py-4 px-2">
         <ul className="space-y-1">
           {navItems.map((item) => {
+            // The most specific matching item is active (Suppliers vs Purchase Invoices)
+            const matches = (href: string) =>
+              href === "/dashboard" ? pathname === "/dashboard" : pathname === href || pathname.startsWith(`${href}/`);
             const isActive =
-              item.href === "/dashboard"
-                ? pathname === "/dashboard"
-                : pathname.startsWith(item.href);
+              matches(item.href) &&
+              !navItems.some((other) => other.href.length > item.href.length && matches(other.href));
             const Icon = item.icon;
 
             return (

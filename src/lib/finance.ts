@@ -127,6 +127,33 @@ export interface SupplierBill {
   amount_due: number;
   status: "unpaid" | "partially_paid" | "paid" | "cancelled";
   notes: string | null;
+  /** true when entered as a purchase invoice (with item lines) */
+  is_purchase_invoice?: boolean;
+  /** purchase invoices: gross before discount, total discount, input GST */
+  subtotal?: number | null;
+  discount_amount?: number;
+  tax_amount?: number;
+  supply_type?: "intra" | "inter" | null;
+  stock_updated?: boolean;
+  created_at?: string;
+}
+
+export interface PurchaseInvoiceItem {
+  id: string;
+  bill_id: string;
+  line_no: number;
+  product_id: string | null;
+  description: string;
+  hsn_sac: string | null;
+  unit: string | null;
+  quantity: number;
+  unit_cost: number;
+  discount_percentage: number;
+  discount_amount: number;
+  taxable_amount: number;
+  tax_rate: number;
+  tax_amount: number;
+  total_amount: number;
 }
 
 export interface SupplierPayment {
@@ -265,6 +292,8 @@ export interface ProfitAndLoss {
   otherIncome: number;
   totalIncome: number;
   supplierPayments: number;
+  /** GST inside supplier payments (input tax the shop can claim back, not a cost) */
+  gstPaid: number;
   salaries: number;
   expenses: number;
   expenseByCategory: { category: string; amount: number }[];
@@ -287,7 +316,9 @@ export function computeProfitAndLoss(
   to: string,
   mode: PaymentMode | "all",
   /** Customer payment id → share of it that is GST (invoice tax ÷ invoice total) */
-  gstShareByPayment?: Map<string, number>
+  gstShareByPayment?: Map<string, number>,
+  /** Supplier payment id → share of it that is GST (purchase invoice tax ÷ total) */
+  gstShareBySupplierPayment?: Map<string, number>
 ): ProfitAndLoss {
   const rows = ledger.filter(
     (r) =>
@@ -311,6 +342,12 @@ export function computeProfitAndLoss(
   const gstCollected = round2(gstIn("customer_payment") - gstIn("customer_refund"));
   const otherIncome = sum("income");
   const supplierPayments = sum("supplier_payment");
+  // Purchase invoices carry GST too; that part is input tax credit, not a cost
+  const gstPaid = round2(
+    rows
+      .filter((r) => r.source === "supplier_payment")
+      .reduce((s, r) => s + r.amount * (gstShareBySupplierPayment?.get(r.source_id) ?? 0), 0)
+  );
   const salaries = sum("salary");
   const expenses = sum("expense");
 
@@ -322,7 +359,7 @@ export function computeProfitAndLoss(
   }
 
   const totalIncome = round2(salesCollected - gstCollected + otherIncome);
-  const totalExpenses = round2(supplierPayments + salaries + expenses);
+  const totalExpenses = round2(supplierPayments - gstPaid + salaries + expenses);
 
   const byMode = PAYMENT_MODES.map(({ value }) => {
     const modeRows = rows.filter((r) => r.mode === value);
@@ -339,6 +376,7 @@ export function computeProfitAndLoss(
     otherIncome,
     totalIncome,
     supplierPayments,
+    gstPaid,
     salaries,
     expenses,
     expenseByCategory: Array.from(categories, ([category, amount]) => ({ category, amount }))

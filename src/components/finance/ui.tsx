@@ -327,3 +327,16 @@ export function DateRange({
     </div>
   );
 }
+
+const BILL_STATUS: Record<string, { label: string; cls: string }> = {
+  unpaid: { label: "Unpaid", cls: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300" },
+  partially_paid: { label: "Partly paid", cls: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300" },
+  paid: { label: "Paid", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300" },
+  cancelled: { label: "Cancelled", cls: "bg-gray-200 text-gray-500 line-through dark:bg-gray-700 dark:text-gray-400" },
+};
+
+/** Status pill for a supplier bill / purchase invoice */
+export function BillStatusBadge({ status }: { status: string }) {
+  const s = BILL_STATUS[status] ?? { label: status, cls: "bg-gray-100 text-gray-700" };
+  return <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-semibold ${s.cls}`}>{s.label}</span>;
+}

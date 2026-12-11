@@ -61,8 +61,13 @@ NEXT_PUBLIC_APP_TIMEZONE=Asia/Kolkata
    Bank & Accounts and Suppliers (ledger and payables). It creates a default
    "Cash in Hand" and "UPI" account; add your bank accounts on the Bank &
    Accounts page.
-6. In Settings, enter your shop name and address.
-7. Authentication → Providers → Email: turn **off** "Allow new users to sign up".
+6. Run, in order, `20261117010000_split_payments.sql`,
+   `20261207000000_per_product_gst.sql`, `20261207010000_equal_cgst_sgst.sql`
+   and `20261211000000_purchase_invoices.sql`. The last one adds supplier
+   purchase invoices (items, input GST, stock in, payments) under
+   Suppliers → Purchase Invoices.
+7. In Settings, enter your shop name and address.
+8. Authentication → Providers → Email: turn **off** "Allow new users to sign up".
 
 ---
 
