@@ -36,6 +36,7 @@ import {
   secondaryButton,
 } from "@/components/finance/ui";
 import { useLoad } from "@/components/finance/useLoad";
+import { EditPaymentModal, type EditablePayment } from "@/components/finance/EditPaymentModal";
 
 const loadPage = async () => {
   const [suppliers, balances, bills, payments, accounts] = await Promise.all([
@@ -45,7 +46,11 @@ const loadPage = async () => {
     loadAll<SupplierPayment>("supplier_payments", "payment_date", false),
     loadAll<FinanceAccount>("finance_accounts", "name"),
   ]);
-  return { suppliers, balances, bills, payments, accounts };
+  // Payments that were corrected at least once (shown with an "edited" tag)
+  const corrected = await loadAll<{ id: string; entity_id: string }>("payment_change_log", "id", true, (q) =>
+    q.select("id, entity_id").eq("entity_type", "supplier_payment")
+  ).catch(() => [] as { id: string; entity_id: string }[]);
+  return { suppliers, balances, bills, payments, accounts, corrected: new Set(corrected.map((c) => c.entity_id)) };
 };
 
 const STATUS_STYLE: Record<SupplierBill["status"], string> = {
@@ -105,8 +110,10 @@ export default function SuppliersPage() {
     bills: [] as SupplierBill[],
     payments: [] as SupplierPayment[],
     accounts: [] as FinanceAccount[],
+    corrected: new Set<string>(),
   });
-  const { suppliers, balances, bills, payments, accounts } = data;
+  const { suppliers, balances, bills, payments, accounts, corrected } = data;
+  const [editPayment, setEditPayment] = useState<EditablePayment | null>(null);
 
   const [selectedId, setSelectedId] = useState("");
   const [showArchived, setShowArchived] = useState(false);
@@ -262,6 +269,22 @@ export default function SuppliersPage() {
     }, () => setPayForm(null));
   };
 
+  const openEditPayment = (paymentId: string) => {
+    const p = payments.find((x) => x.id === paymentId);
+    if (!p) return;
+    const bill = bills.find((b) => b.id === p.supplier_bill_id);
+    setEditPayment({
+      kind: "supplier_payment",
+      id: p.id,
+      amount: p.amount,
+      mode: p.payment_mode,
+      account_id: p.account_id,
+      label: `${bill ? `Against bill ${bill.bill_number || ""}` : "On account"} · ${supplierName(p.supplier_id)} · ${formatDate(p.payment_date)}`,
+      // a bill can't be paid beyond its amount
+      maxAmount: bill ? round2(bill.amount - (bill.amount_paid - p.amount)) : undefined,
+    });
+  };
+
   const deletePayment = async (paymentId: string, amount: number) => {
     if (!window.confirm(`Delete this ${formatCurrency(amount)} payment? The bill it paid becomes due again.`)) return;
     const { error: err } = await db.rpc("delete_supplier_payment", { p_payment_id: paymentId });
@@ -387,11 +410,21 @@ export default function SuppliersPage() {
                   {ledger.rows.map((r) => (
                     <tr key={r.key}>
                       <td className="px-4 py-2 whitespace-nowrap">{formatDate(r.date)}</td>
-                      <td className="px-4 py-2">{r.details} {r.mode && <ModeBadge mode={r.mode} />}</td>
+                      <td className="px-4 py-2">
+                        {r.details} {r.mode && <ModeBadge mode={r.mode} />}
+                        {r.paymentId && corrected.has(r.paymentId) && (
+                          <span className="ml-1 text-xs text-amber-700 dark:text-amber-400" title="This payment was corrected; open Edit to see its history">edited</span>
+                        )}
+                      </td>
                       <td className="px-4 py-2 text-right">{r.billed ? formatCurrency(r.billed) : ""}</td>
                       <td className="px-4 py-2 text-right text-emerald-600">{r.paid ? formatCurrency(r.paid) : ""}</td>
                       <td className="px-4 py-2 text-right font-semibold">{formatCurrency(r.balance)}</td>
                       <td className="px-4 py-2 text-right">
+                        {r.paymentId && (
+                          <button onClick={() => openEditPayment(r.paymentId)} className="text-indigo-600 hover:text-indigo-900 mr-3" title="Edit payment (correct amount or mode)">
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                        )}
                         {r.paymentId && (
                           <button onClick={() => deletePayment(r.paymentId, r.paid)} className="text-red-600 hover:text-red-900" title="Delete payment (correct a mistake)">
                             <Trash2 className="w-4 h-4" />
@@ -551,6 +584,9 @@ export default function SuppliersPage() {
             </div>
           </form>
         </Modal>
+      )}
+      {editPayment && (
+        <EditPaymentModal payment={editPayment} accounts={accounts} onClose={() => setEditPayment(null)} onSaved={reload} />
       )}
     </div>
   );

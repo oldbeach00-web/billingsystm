@@ -34,6 +34,7 @@ import {
   secondaryButton,
 } from "@/components/finance/ui";
 import { useLoad } from "@/components/finance/useLoad";
+import { EditPaymentModal, type EditablePayment } from "@/components/finance/EditPaymentModal";
 
 const loadPage = async () => {
   const [staff, payments, accounts] = await Promise.all([
@@ -53,6 +54,7 @@ export default function StaffPage() {
     accounts: [] as FinanceAccount[],
   });
   const { staff, payments, accounts } = data;
+  const [editPayment, setEditPayment] = useState<EditablePayment | null>(null);
 
   const [month, setMonth] = useState(currentMonth);
   const [showArchived, setShowArchived] = useState(false);
@@ -320,6 +322,13 @@ export default function StaffPage() {
                     <td className="px-4 py-3">{p.notes || "—"}</td>
                     <td className="px-4 py-3 text-right font-semibold">{formatCurrency(p.amount)}</td>
                     <td className="px-4 py-3 text-right">
+                      <button
+                        onClick={() => setEditPayment({ kind: "salary_payment", id: p.id, amount: p.amount, mode: p.payment_mode, account_id: p.account_id, label: `Salary for ${monthLabel(p.salary_month)} · ${staffName(p.staff_id)} · paid ${formatDate(p.payment_date)}` })}
+                        className="text-indigo-600 hover:text-indigo-900 mr-3"
+                        title="Edit payment (correct amount or mode)"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
                       <button onClick={() => deletePayment(p)} className="text-red-600 hover:text-red-900" title="Delete"><Trash2 className="w-4 h-4" /></button>
                     </td>
                   </tr>
@@ -412,6 +421,9 @@ export default function StaffPage() {
             </div>
           </form>
         </Modal>
+      )}
+      {editPayment && (
+        <EditPaymentModal payment={editPayment} accounts={accounts} onClose={() => setEditPayment(null)} onSaved={reload} />
       )}
     </div>
   );

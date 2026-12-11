@@ -66,6 +66,8 @@ NEXT_PUBLIC_APP_TIMEZONE=Asia/Kolkata
    and `20261211000000_purchase_invoices.sql`. The last one adds supplier
    purchase invoices (items, input GST, stock in, payments) under
    Suppliers → Purchase Invoices.
+   Then `20261212000000_payment_corrections.sql`, which adds the Edit (pencil)
+   option to correct a payment's amount or mode, with a change history.
 7. In Settings, enter your shop name and address.
 8. Authentication → Providers → Email: turn **off** "Allow new users to sign up".
 
