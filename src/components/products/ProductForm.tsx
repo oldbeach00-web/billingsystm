@@ -271,6 +271,8 @@ export function ProductForm({ initialData }: ProductFormProps) {
                   <option value="ml">Milliliters (ml)</option>
                   <option value="m">Meters (m)</option>
                   <option value="box">Box</option>
+                  <option value="bag">Bag</option>
+                  <option value="packet">Packet</option>
                 </select>
               </div>
               <div className="sm:col-span-2">
