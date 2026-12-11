@@ -10,7 +10,10 @@ import {
   AlertCircle,
   CheckCircle,
   X,
+  Pencil,
 } from "lucide-react";
+import { ModeBadge } from "@/components/finance/ui";
+import { EditPaymentModal, type EditablePayment } from "@/components/finance/EditPaymentModal";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import {
   computePaymentStatus,
@@ -18,6 +21,10 @@ import {
   round2,
   toPaise,
 } from "@/lib/billing";
+
+/** Payment methods shown as Cash / UPI / Bank (card, cheque, transfer → Bank) */
+const paymentMode = (method: string): "cash" | "upi" | "bank" =>
+  method === "cash" ? "cash" : method === "upi" ? "upi" : "bank";
 
 type PaymentWithInvoice = Payment & {
   invoice?: Invoice & { customer?: Customer };
@@ -47,6 +54,7 @@ export default function PaymentsPage() {
   const [paymentNotes, setPaymentNotes] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [editPayment, setEditPayment] = useState<EditablePayment | null>(null);
 
   const fetchData = useCallback(async (): Promise<FetchDataResult> => {
     const { data: pymts, error: pErr } = await db
@@ -326,8 +334,12 @@ export default function PaymentsPage() {
                   Amount Paid
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  Method
+                </th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                   Notes
                 </th>
+                <th className="px-6 py-3" />
               </tr>
             </thead>
 
@@ -353,8 +365,37 @@ export default function PaymentsPage() {
                     {formatCurrency(Number(p.amount))}
                   </td>
 
+                  <td className="px-6 py-4 whitespace-nowrap text-sm">
+                    <ModeBadge mode={paymentMode(p.payment_method)} />
+                    {p.status === "refunded" && <span className="ml-2 text-xs text-gray-500">refunded</span>}
+                  </td>
+
                   <td className="px-6 py-4 text-sm text-gray-500 dark:text-gray-400 max-w-xs truncate">
                     {p.notes || "—"}
+                  </td>
+
+                  <td className="px-6 py-4 text-right">
+                    {p.status === "completed" && p.invoice && !["draft", "cancelled"].includes(p.invoice.status) && (
+                      <button
+                        onClick={() => {
+                          const inv = p.invoice!;
+                          setEditPayment({
+                            kind: "customer_payment",
+                            id: p.id,
+                            amount: Number(p.amount),
+                            mode: paymentMode(p.payment_method),
+                            account_id: null,
+                            label: `Invoice ${inv.invoice_number} · ${inv.customer?.name || "—"} · ${formatDate(p.payment_date)}`,
+                            // an invoice can't be paid beyond its total
+                            maxAmount: round2(Number(inv.total_amount) - (Number(inv.amount_paid) - Number(p.amount))),
+                          });
+                        }}
+                        className="text-indigo-600 hover:text-indigo-900"
+                        title="Edit payment (correct amount or method)"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -580,6 +621,19 @@ export default function PaymentsPage() {
             </form>
           </div>
         </div>
+      )}
+      {editPayment && (
+        <EditPaymentModal
+          payment={editPayment}
+          accounts={[]}
+          onClose={() => setEditPayment(null)}
+          onSaved={async () => {
+            const result = await fetchData();
+            setPayments(result.payments);
+            setUnpaidInvoices(result.unpaidInvoices);
+            setError(result.error);
+          }}
+        />
       )}
     </div>
   );
