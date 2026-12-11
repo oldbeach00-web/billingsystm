@@ -37,13 +37,18 @@ interface BilledInvoice {
   status: string;
 }
 
+interface SupplierPaymentTax {
+  id: string;
+  bill: { amount: number; tax_amount: number | null } | null;
+}
+
 interface PaymentTax {
   id: string;
   invoice: { total_amount: number; tax_amount: number } | null;
 }
 
 const loadPage = async () => {
-  const [ledger, entries, invoices, bills, salaries, payments] = await Promise.all([
+  const [ledger, entries, invoices, bills, salaries, payments, supplierPayments] = await Promise.all([
     loadAll<LedgerRow>("money_ledger", "entry_date"),
     loadAll<FinanceEntry>("finance_entries", "entry_date"),
     loadAll<BilledInvoice>("invoices", "issue_date", true, (q) =>
@@ -55,6 +60,10 @@ const loadPage = async () => {
     loadAll<PaymentTax>("payments", "id", true, (q) =>
       q.select("id, invoice:invoices(total_amount, tax_amount)")
     ),
+    // Each supplier payment's bill, to take input GST out of money paid
+    loadAll<SupplierPaymentTax>("supplier_payments", "id", true, (q) =>
+      q.select("id, bill:supplier_bills!supplier_bill_id(amount, tax_amount)")
+    ),
   ]);
   const gstShare = new Map<string, number>();
   for (const p of payments) {
@@ -62,7 +71,13 @@ const loadPage = async () => {
     const tax = Number(p.invoice?.tax_amount || 0);
     if (total > 0 && tax > 0) gstShare.set(p.id, tax / total);
   }
-  return { ledger, entries, invoices, bills, salaries, gstShare };
+  const supplierGstShare = new Map<string, number>();
+  for (const p of supplierPayments) {
+    const total = Number(p.bill?.amount || 0);
+    const tax = Number(p.bill?.tax_amount || 0);
+    if (total > 0 && tax > 0) supplierGstShare.set(p.id, tax / total);
+  }
+  return { ledger, entries, invoices, bills, salaries, gstShare, supplierGstShare };
 };
 
 function Row({
@@ -103,6 +118,7 @@ export default function ProfitLossPage() {
     bills: [] as SupplierBill[],
     salaries: [] as SalaryPayment[],
     gstShare: new Map<string, number>(),
+    supplierGstShare: new Map<string, number>(),
   });
 
   const [from, setFrom] = useState(() => {
@@ -113,7 +129,7 @@ export default function ProfitLossPage() {
   const [mode, setMode] = useState<"all" | PaymentMode>("all");
 
   const pl = useMemo(
-    () => computeProfitAndLoss(data.ledger, data.entries, from, to, mode, data.gstShare),
+    () => computeProfitAndLoss(data.ledger, data.entries, from, to, mode, data.gstShare, data.supplierGstShare),
     [data, from, to, mode]
   );
 
@@ -125,9 +141,10 @@ export default function ProfitLossPage() {
     const sales = round2(
       billed.reduce((s, i) => s + Number(i.total_amount) - Number(i.tax_amount || 0), 0)
     );
-    const purchases = round2(
-      data.bills.filter((b) => inRange(b.bill_date, from, to)).reduce((s, b) => s + b.amount, 0)
-    );
+    // Purchases are counted without input GST (claimed back from the government)
+    const periodBills = data.bills.filter((b) => inRange(b.bill_date, from, to));
+    const inputGst = round2(periodBills.reduce((s, b) => s + Number(b.tax_amount || 0), 0));
+    const purchases = round2(periodBills.reduce((s, b) => s + b.amount - Number(b.tax_amount || 0), 0));
     // Salaries by the month they are for (not the day they were paid)
     const salaries = round2(
       data.salaries
@@ -138,6 +155,7 @@ export default function ProfitLossPage() {
     return {
       sales,
       gst,
+      inputGst,
       otherIncome: all.otherIncome,
       purchases,
       salaries,
@@ -209,6 +227,9 @@ export default function ProfitLossPage() {
 
                 <p className="text-xs font-semibold uppercase text-gray-500 mt-4">Expenses</p>
                 <Row label="Paid to suppliers" amount={pl.supplierPayments} />
+                {pl.gstPaid > 0 && (
+                  <Row label="Less: GST in these payments (input credit)" amount={pl.gstPaid} negative indent />
+                )}
                 <Row label="Staff salaries" amount={pl.salaries} />
                 <Row label="Other expenses" amount={pl.expenses} />
                 {pl.expenseByCategory.map((c) => (
@@ -261,7 +282,7 @@ export default function ProfitLossPage() {
                 <div className="text-gray-700 dark:text-gray-300">
                   <Row label="Sales billed (excluding GST)" amount={accrual.sales} />
                   <Row label="Other income" amount={accrual.otherIncome} />
-                  <Row label="Purchases billed by suppliers" amount={accrual.purchases} negative />
+                  <Row label="Purchases billed by suppliers (excluding GST)" amount={accrual.purchases} negative />
                   <Row label="Staff salaries" amount={accrual.salaries} negative />
                   <Row label="Other expenses" amount={accrual.expenses} negative />
                   <Row
@@ -270,6 +291,12 @@ export default function ProfitLossPage() {
                     negative={accrual.net < 0}
                     strong
                   />
+                  {accrual.inputGst > 0 && (
+                    <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                      GST on purchase invoices in this period: {formatCurrency(accrual.inputGst)}. It can be
+                      claimed back as input tax credit, so it is not counted as a cost.
+                    </p>
+                  )}
                   {accrual.gst > 0 && (
                     <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
                       GST billed in this period: {formatCurrency(accrual.gst)}. It is owed to the

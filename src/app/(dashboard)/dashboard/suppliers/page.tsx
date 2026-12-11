@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Pencil, Archive, FilePlus2, Wallet, Ban, Loader2, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { Plus, Pencil, Archive, FilePlus2, Wallet, Ban, Loader2, Trash2, ShoppingCart } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { localDateString, round2 } from "@/lib/billing";
 import { db } from "@/lib/db";
@@ -216,7 +217,8 @@ export default function SuppliersPage() {
   };
 
   const cancelBill = async (b: SupplierBill) => {
-    if (!window.confirm(`Cancel bill ${b.bill_number || ""} of ${formatCurrency(b.amount)}?`)) return;
+    const stockNote = b.stock_updated ? "\n\nThe items it added to stock will be taken back out." : "";
+    if (!window.confirm(`Cancel bill ${b.bill_number || ""} of ${formatCurrency(b.amount)}?${stockNote}`)) return;
     const { error: err } = await db.rpc("cancel_supplier_bill", { p_bill_id: b.id });
     if (err) setError((err as { message?: string }).message || "Could not cancel the bill.");
     else await reload();
@@ -274,12 +276,19 @@ export default function SuppliersPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Suppliers & Payables" subtitle="Supplier ledger, purchase bills and payments by Cash, UPI or Bank">
+        <Link
+          href={`/dashboard/suppliers/purchases/new${selected ? `?supplier=${selected}` : ""}`}
+          className={cn(secondaryButton, suppliers.length === 0 && "pointer-events-none opacity-50")}
+          aria-disabled={suppliers.length === 0}
+        >
+          <ShoppingCart className="w-4 h-4" /> New Purchase Invoice
+        </Link>
         <button
           onClick={() => { setFormError(null); setBillForm({ supplier_id: selected, bill_number: "", bill_date: localDateString(), due_date: "", amount: "", notes: "" }); }}
           className={secondaryButton}
           disabled={suppliers.length === 0}
         >
-          <FilePlus2 className="w-4 h-4" /> Add Bill
+          <FilePlus2 className="w-4 h-4" /> Add Bill (amount only)
         </button>
         <button onClick={() => openPay(selected)} className={secondaryButton} disabled={suppliers.length === 0}>
           <Wallet className="w-4 h-4" /> Pay Supplier
@@ -414,7 +423,18 @@ export default function SuppliersPage() {
                   )}
                   {selectedBills.map((b) => (
                     <tr key={b.id}>
-                      <td className="px-4 py-2 font-medium">{b.bill_number || "—"}</td>
+                      <td className="px-4 py-2 font-medium">
+                        {b.is_purchase_invoice ? (
+                          <Link href={`/dashboard/suppliers/purchases/${b.id}`} className="text-indigo-600 hover:underline">
+                            {b.bill_number || "(no number)"}
+                          </Link>
+                        ) : (
+                          b.bill_number || "—"
+                        )}
+                        {b.is_purchase_invoice && (
+                          <span className="block text-xs font-normal text-gray-500">Purchase invoice{Number(b.tax_amount) > 0 ? ` · GST ${formatCurrency(Number(b.tax_amount))}` : ""}</span>
+                        )}
+                      </td>
                       <td className="px-4 py-2 whitespace-nowrap">
                         {formatDate(b.bill_date)}
                         {b.due_date && (
