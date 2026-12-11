@@ -28,6 +28,7 @@ import {
   PageHeader,
   StatCard,
   cardClass,
+  confirmPriceChanges,
   inputClass,
   primaryButton,
   secondaryButton,
@@ -41,6 +42,7 @@ const SOURCE_LABELS: Record<string, string> = {
   expense: "Expense",
   salary: "Salary",
   supplier_payment: "Supplier payment",
+  supplier_refund: "Refund from supplier",
   transfer_in: "Transfer in",
   transfer_out: "Transfer out",
 };
@@ -157,7 +159,9 @@ export default function AccountsPage() {
       opening_balance: opening,
       notes: accountForm.notes.trim() || null,
     };
-    const wasDefault = accounts.find((a) => a.id === accountForm.id)?.is_default ?? false;
+    const existing = accounts.find((a) => a.id === accountForm.id);
+    if (existing && !confirmPriceChanges([{ label: "Opening balance", before: existing.opening_balance, after: opening }])) return;
+    const wasDefault = existing?.is_default ?? false;
     if (accountForm.is_default && !wasDefault) {
       const ok = window.confirm(
         `Make "${payload.name}" the default ${modeLabel(accountForm.kind)} account?\n\n` +

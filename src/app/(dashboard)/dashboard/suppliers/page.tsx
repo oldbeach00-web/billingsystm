@@ -22,6 +22,7 @@ import {
 import {
   AccountSelect,
   accountProblem,
+  confirmPriceChanges,
   ErrorBanner,
   Field,
   Loading,
@@ -114,6 +115,7 @@ export default function SuppliersPage() {
   });
   const { suppliers, balances, bills, payments, accounts, corrected } = data;
   const [editPayment, setEditPayment] = useState<EditablePayment | null>(null);
+  const [billFix, setBillFix] = useState<{ bill: SupplierBill; amount: string; mode: PaymentMode; account_id: string; note: string; confirm: boolean } | null>(null);
 
   const [selectedId, setSelectedId] = useState("");
   const [showArchived, setShowArchived] = useState(false);
@@ -186,6 +188,8 @@ export default function SuppliersPage() {
       opening_balance: opening,
       notes: supplierForm.notes.trim() || null,
     };
+    const existing = suppliers.find((x) => x.id === supplierForm.id);
+    if (existing && !confirmPriceChanges([{ label: "Opening balance", before: existing.opening_balance, after: opening }])) return;
     void run(async () => {
       const { error: err } = supplierForm.id
         ? await fdb("suppliers").update(payload).eq("id", supplierForm.id)
@@ -283,6 +287,28 @@ export default function SuppliersPage() {
       // a bill can't be paid beyond its amount
       maxAmount: bill ? round2(bill.amount - (bill.amount_paid - p.amount)) : undefined,
     });
+  };
+
+  const saveBillFix = async () => {
+    if (!billFix) return;
+    const amount = round2(parseFloat(billFix.amount));
+    const excess = round2(Math.max(0, billFix.bill.amount_paid - amount));
+    if (!(amount > 0)) return setFormError("Enter an amount greater than 0.");
+    if (amount === billFix.bill.amount) return setFormError("Nothing to change: the amount is the same.");
+    if (excess > 0) {
+      const p = accountProblem(accounts, billFix.mode, billFix.account_id);
+      if (p) return setFormError(p);
+    }
+    if (!billFix.confirm) return setBillFix({ ...billFix, confirm: true });
+    await run(async () => {
+      const { error: err } = await db.rpc("correct_supplier_bill_amount", {
+        p_bill_id: billFix.bill.id,
+        p_amount: amount,
+        p_refund: excess > 0 ? { mode: billFix.mode, account_id: billFix.account_id } : null,
+        p_note: billFix.note.trim() || null,
+      });
+      check(err as { message?: string; code?: string } | null, "Could not correct the bill");
+    }, () => setBillFix(null));
   };
 
   const deletePayment = async (paymentId: string, amount: number) => {
@@ -482,6 +508,15 @@ export default function SuppliersPage() {
                         <span className={cn("inline-flex px-2 py-0.5 rounded-full text-xs font-semibold", STATUS_STYLE[b.status])}>{STATUS_LABEL[b.status]}</span>
                       </td>
                       <td className="px-4 py-2 text-right whitespace-nowrap">
+                        {b.status !== "cancelled" && !b.is_purchase_invoice && (
+                          <button
+                            onClick={() => { setFormError(null); setBillFix({ bill: b, amount: String(b.amount), mode: "cash", account_id: initialAccountId(accounts, "cash"), note: "", confirm: false }); }}
+                            className="text-indigo-600 hover:text-indigo-800 mr-3"
+                            title="Correct bill amount"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                        )}
                         {(b.status === "unpaid" || b.status === "partially_paid") && (
                           <button onClick={() => openPay(b.supplier_id, b)} className="text-emerald-600 hover:text-emerald-800 mr-3" title="Pay this bill"><Wallet className="w-4 h-4" /></button>
                         )}
@@ -585,6 +620,47 @@ export default function SuppliersPage() {
           </form>
         </Modal>
       )}
+      {billFix && (() => {
+        const amount = round2(parseFloat(billFix.amount) || 0);
+        const excess = round2(Math.max(0, billFix.bill.amount_paid - amount));
+        return (
+          <Modal title="Correct bill amount" onClose={() => setBillFix(null)}>
+            <div className="space-y-4" data-bill-fix>
+              <ErrorBanner message={formError} />
+              <p className="text-sm text-gray-500">Bill {billFix.bill.bill_number || "(no number)"} · {supplierName(billFix.bill.supplier_id)} · {formatDate(billFix.bill.bill_date)}</p>
+              {!billFix.confirm ? (
+                <>
+                  <div className="rounded-lg bg-gray-50 dark:bg-gray-900/40 border border-gray-200 dark:border-gray-700 p-3 text-sm">
+                    Current: <b>{formatCurrency(billFix.bill.amount)}</b> · paid {formatCurrency(billFix.bill.amount_paid)}
+                  </div>
+                  <Field label="Correct amount (₹)">
+                    <input type="number" min="0.01" step="0.01" value={billFix.amount} onChange={(e) => setBillFix({ ...billFix, amount: e.target.value })} className={inputClass} aria-label="Correct bill amount" autoFocus />
+                  </Field>
+                  {excess > 0 && (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 p-3 space-y-2 text-sm">
+                      <p>You paid {formatCurrency(billFix.bill.amount_paid)}, more than the corrected amount. {formatCurrency(excess)} will be recorded as refunded by the supplier into:</p>
+                      <ModeSelect value={billFix.mode} onChange={(m) => setBillFix({ ...billFix, mode: m, account_id: initialAccountId(accounts, m) })} />
+                      <AccountSelect accounts={accounts} mode={billFix.mode} value={billFix.account_id} onChange={(id) => setBillFix({ ...billFix, account_id: id })} />
+                    </div>
+                  )}
+                  <Field label="Note (optional)">
+                    <input value={billFix.note} onChange={(e) => setBillFix({ ...billFix, note: e.target.value })} className={inputClass} aria-label="Note" />
+                  </Field>
+                </>
+              ) : (
+                <div className="text-sm space-y-1" data-confirm>
+                  <p>Change bill amount <span className="line-through text-gray-500">{formatCurrency(billFix.bill.amount)}</span> → <b>{formatCurrency(amount)}</b>?</p>
+                  <p className="text-gray-600 dark:text-gray-300">The supplier&apos;s balance changes by {formatCurrency(round2(amount - billFix.bill.amount))}{excess > 0 ? `; ${formatCurrency(excess)} is recorded as a refund into ${accounts.find((a) => a.id === billFix.account_id)?.name ?? ""}` : ""}. The old amount is kept in Change History.</p>
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => (billFix.confirm ? setBillFix({ ...billFix, confirm: false }) : setBillFix(null))} className={secondaryButton}>{billFix.confirm ? "Back" : "Cancel"}</button>
+                <button type="button" onClick={saveBillFix} disabled={isSaving} className={primaryButton}>{isSaving && <Loader2 className="w-4 h-4 animate-spin" />} {billFix.confirm ? "Confirm correction" : "Review change"}</button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
       {editPayment && (
         <EditPaymentModal payment={editPayment} accounts={accounts} onClose={() => setEditPayment(null)} onSaved={reload} />
       )}

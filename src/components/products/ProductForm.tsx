@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmPriceChanges } from "@/components/finance/ui";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { db } from '@/lib/db';
@@ -103,6 +104,17 @@ export function ProductForm({ initialData }: ProductFormProps) {
 
     if (payload.hsn_sac && !/^\d{4,8}$/.test(payload.hsn_sac)) {
       setError("HSN / SAC code must be 4 to 8 digits.");
+      setIsSaving(false);
+      return;
+    }
+
+    if (
+      initialData &&
+      !confirmPriceChanges([
+        { label: "Selling price", before: Number(initialData.unit_price), after: payload.unit_price },
+        { label: "Purchase / cost price", before: Number(initialData.cost_price ?? 0), after: payload.cost_price },
+      ])
+    ) {
       setIsSaving(false);
       return;
     }
