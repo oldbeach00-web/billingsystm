@@ -184,6 +184,7 @@ export type LedgerSource =
   | "expense"
   | "salary"
   | "supplier_payment"
+  | "supplier_refund"
   | "transfer_in"
   | "transfer_out";
 
@@ -341,7 +342,8 @@ export function computeProfitAndLoss(
       .reduce((s, r) => s + r.amount * (gstShareByPayment?.get(r.source_id) ?? 0), 0);
   const gstCollected = round2(gstIn("customer_payment") - gstIn("customer_refund"));
   const otherIncome = sum("income");
-  const supplierPayments = sum("supplier_payment");
+  // Money a supplier paid back after a price correction reduces what was paid
+  const supplierPayments = round2(sum("supplier_payment") - sum("supplier_refund"));
   // Purchase invoices carry GST too; that part is input tax credit, not a cost
   const gstPaid = round2(
     rows

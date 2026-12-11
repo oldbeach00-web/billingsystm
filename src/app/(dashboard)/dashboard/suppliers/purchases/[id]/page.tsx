@@ -3,7 +3,8 @@
 import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { ArrowLeft, Ban, CheckCircle2, Loader2, Printer, Wallet } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, Loader2, Pencil, Printer, Wallet } from "lucide-react";
+import { CorrectPricesModal } from "@/components/finance/CorrectPricesModal";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { gstByRate, localDateString, round2, splitGst, toPaise } from "@/lib/billing";
 import { db } from "@/lib/db";
@@ -79,6 +80,7 @@ export default function PurchaseInvoicePage() {
 
   const [pay, setPay] = useState<{ mode: PaymentMode; account_id: string; amount: string; date: string; reference: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   if (isLoading) return <Loading />;
@@ -139,6 +141,9 @@ export default function PurchaseInvoicePage() {
         <PageHeader title={`Purchase Invoice ${bill.bill_number || ""}`.trim()} subtitle={`${supplier?.name ?? "Supplier"} · ${formatDate(bill.bill_date)}`}>
           <Link href="/dashboard/suppliers/purchases" className={secondaryButton}><ArrowLeft className="w-4 h-4" /> All purchases</Link>
           <button onClick={() => window.print()} className={secondaryButton}><Printer className="w-4 h-4" /> Print</button>
+          {bill.status !== "cancelled" && (
+            <button onClick={() => setCorrecting(true)} className={secondaryButton}><Pencil className="w-4 h-4" /> Correct prices</button>
+          )}
           {open && <button onClick={openPay} className={primaryButton}><Wallet className="w-4 h-4" /> Pay balance</button>}
           {bill.status === "unpaid" && (
             <button onClick={cancel} disabled={busy} className={cn(secondaryButton, "text-red-600")}><Ban className="w-4 h-4" /> Cancel invoice</button>
@@ -171,6 +176,9 @@ export default function PurchaseInvoicePage() {
             {bill.due_date && <p>Due: {formatDate(bill.due_date)}</p>}
             <p>GST: {bill.supply_type === "inter" ? "Inter-state (IGST)" : "Intra-state (CGST + SGST)"}</p>
             <p className="pt-1"><BillStatusBadge status={bill.status} /></p>
+            {(bill as { price_corrected_at?: string | null }).price_corrected_at && (
+              <p className="text-xs text-amber-700 dark:text-amber-400">Prices corrected on {formatDate((bill as { price_corrected_at?: string }).price_corrected_at as string)}</p>
+            )}
           </div>
         </div>
 
@@ -259,6 +267,17 @@ export default function PurchaseInvoicePage() {
           )}
         </div>
       </div>
+
+      {correcting && (
+        <CorrectPricesModal
+          kind="purchase"
+          docId={bill.id}
+          docLabel={`Purchase invoice ${bill.bill_number || ""} · ${supplier?.name ?? ""} · ${formatDate(bill.bill_date)}`}
+          accounts={accounts}
+          onClose={() => setCorrecting(false)}
+          onSaved={reload}
+        />
+      )}
 
       {pay && (
         <Modal title="Pay supplier" onClose={() => setPay(null)}>

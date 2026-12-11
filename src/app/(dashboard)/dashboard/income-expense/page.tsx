@@ -21,6 +21,7 @@ import {
 import {
   AccountSelect,
   accountProblem,
+  confirmPriceChanges,
   DateRange,
   ErrorBanner,
   Field,
@@ -136,6 +137,7 @@ export default function IncomeExpensePage() {
     if (!form.category.trim()) return setFormError("Choose or type a category.");
     const problem = accountProblem(accounts, form.payment_mode, form.account_id);
     if (problem) return setFormError(problem);
+    if (editing && !confirmPriceChanges([{ label: "Amount", before: editing.amount, after: amount }])) return;
 
     setIsSaving(true);
     setFormError(null);

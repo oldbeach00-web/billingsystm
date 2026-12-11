@@ -68,6 +68,9 @@ NEXT_PUBLIC_APP_TIMEZONE=Asia/Kolkata
    Suppliers → Purchase Invoices.
    Then `20261212000000_payment_corrections.sql`, which adds the Edit (pencil)
    option to correct a payment's amount or mode, with a change history.
+   Then `20261213000000_price_corrections.sql`: price corrections on
+   products, sales and purchase invoices, supplier bills and other amounts,
+   recorded on the Change History page.
 7. In Settings, enter your shop name and address.
 8. Authentication → Providers → Email: turn **off** "Allow new users to sign up".
 

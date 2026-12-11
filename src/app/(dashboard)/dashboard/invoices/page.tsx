@@ -14,7 +14,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Ban,
+  Pencil,
 } from "lucide-react";
+import { CorrectPricesModal } from "@/components/finance/CorrectPricesModal";
 import Link from "next/link";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { A4InvoicePrint } from "@/components/invoices/A4InvoicePrint";
@@ -80,6 +82,7 @@ export default function InvoicesPage() {
   }, []);
 
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [correcting, setCorrecting] = useState<{ id: string; label: string } | null>(null);
 
   const [selectedInvoice, setSelectedInvoice] =
     useState<InvoiceWithDetails | null>(null);
@@ -555,6 +558,11 @@ export default function InvoicesPage() {
                     >
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-indigo-600 dark:text-indigo-400">
                         {inv.invoice_number}
+                        {(inv as { price_corrected_at?: string | null }).price_corrected_at && (
+                          <span className="block text-xs font-normal text-amber-700 dark:text-amber-400" title="Prices on this invoice were corrected; see Change History">
+                            Corrected
+                          </span>
+                        )}
                       </td>
 
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900 dark:text-white">
@@ -622,6 +630,17 @@ export default function InvoicesPage() {
                           >
                             Make bill
                           </Link>
+                        )}
+
+                        {status !== "cancelled" && status !== "draft" && (
+                          <button
+                            onClick={() => setCorrecting({ id: inv.id, label: `Invoice ${inv.invoice_number} · ${inv.customer?.name || WALK_IN_NAME} · ${formatDate(inv.issue_date)}` })}
+                            className="ml-2 inline-flex items-center gap-1 px-3 py-1.5 bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/50 rounded-lg transition-colors text-xs font-semibold"
+                            title="Correct item prices"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            Correct prices
+                          </button>
                         )}
 
                         {status !== "cancelled" && (
@@ -696,6 +715,15 @@ export default function InvoicesPage() {
         <A4InvoicePrint
           invoice={selectedInvoice}
           onClose={() => setSelectedInvoice(null)}
+        />
+      )}
+      {correcting && (
+        <CorrectPricesModal
+          kind="sales"
+          docId={correcting.id}
+          docLabel={correcting.label}
+          onClose={() => setCorrecting(null)}
+          onSaved={async () => { await fetchInvoices(); }}
         />
       )}
     </div>

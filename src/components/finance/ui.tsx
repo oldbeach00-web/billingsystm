@@ -340,3 +340,15 @@ export function BillStatusBadge({ status }: { status: string }) {
   const s = BILL_STATUS[status] ?? { label: status, cls: "bg-gray-100 text-gray-700" };
   return <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-semibold ${s.cls}`}>{s.label}</span>;
 }
+
+/**
+ * Asks once before saving changed prices or amounts on an edit form, showing
+ * old → new for each. Returns true to go ahead (also when nothing changed).
+ * The old value is recorded automatically in Change History.
+ */
+export function confirmPriceChanges(changes: { label: string; before: number; after: number }[]): boolean {
+  const changed = changes.filter((c) => Math.round(Number(c.before) * 100) !== Math.round(Number(c.after) * 100));
+  if (changed.length === 0) return true;
+  const lines = changed.map((c) => `${c.label}: ${formatCurrency(Number(c.before))} → ${formatCurrency(Number(c.after))}`);
+  return window.confirm(`Save this correction?\n\n${lines.join("\n")}\n\nThe old value is kept in Change History.`);
+}

@@ -20,6 +20,7 @@ import {
 import {
   AccountSelect,
   accountProblem,
+  confirmPriceChanges,
   ErrorBanner,
   Field,
   Loading,
@@ -134,6 +135,8 @@ export default function StaffPage() {
     const salary = round2(parseFloat(staffForm.monthly_salary) || 0);
     if (!staffForm.name.trim()) return setFormError("Enter the staff member's name.");
     if (salary < 0) return setFormError("Salary cannot be negative.");
+    const before = staff.find((x) => x.id === staffForm.id);
+    if (before && !confirmPriceChanges([{ label: "Monthly salary", before: before.monthly_salary, after: salary }])) return;
     const payload = {
       name: staffForm.name.trim(),
       phone: staffForm.phone.trim() || null,
