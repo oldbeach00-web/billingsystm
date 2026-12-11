@@ -82,7 +82,7 @@ export interface Product {
   category_id: string | null;
   unit_price: number;
   cost_price: number;
-  /** GST % (5, 12, 18 or 28) when gst_applicable; otherwise not charged */
+  /** GST % (above 0, up to 100, two decimals) when gst_applicable; otherwise not charged */
   tax_rate: number;
   /** "GST applicable" Yes/No. Defaults to No. */
   gst_applicable: boolean;
