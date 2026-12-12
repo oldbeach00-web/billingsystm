@@ -14,6 +14,7 @@ A production-grade, full-stack Billing & Inventory Management System built with 
 - **Invoice History & A4 Printable Layout**: Printable invoice template formatted to standard A4 dimensions (210mm x 297mm) with reprinting support.
 - **Customer & Due Management**: Track customer purchase history and manage outstanding invoice balances with payment history logs.
 - **Reports & Analytics**: Daily, Weekly, Monthly, Yearly sales totals, Product sales reports, Customer analytics, Stock reports, and Date Range filters.
+- **Daily Closing Report**: Pick any day and download an A4 PDF of its sales, customer payments, purchases, expenses and salaries, cash / UPI / bank closing balances, stock movements and profit. Read-only: it never closes the day or blocks billing, and can be downloaded again at any time.
 - **Finance**: Income & expenses, profit & loss (cash or billed basis, filterable by Cash / UPI / Bank), staff salaries, bank & payment accounts with transfers and statements, and a supplier ledger with purchase bills and payables.
 - **Shop Settings**: Dynamic store configuration (Name, Address, Phone, Email, Logo, Terms & Conditions) automatically integrated into printable invoices.
 

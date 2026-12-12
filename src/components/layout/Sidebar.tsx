@@ -21,6 +21,7 @@ import {
   Truck,
   ShoppingCart,
   History,
+  ClipboardList,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -106,6 +107,11 @@ const navItems: NavItem[] = [
     label: "Reports",
     href: "/dashboard/reports",
     icon: BarChart3,
+  },
+  {
+    label: "Daily Closing Report",
+    href: "/dashboard/reports/daily",
+    icon: ClipboardList,
   },
   {
     label: "Change History",

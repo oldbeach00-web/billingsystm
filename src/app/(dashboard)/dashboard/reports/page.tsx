@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { db, fetchAllRows } from "@/lib/db";
 import type { Invoice, InvoiceItem, Product, Customer } from "@/types/database";
 import {
@@ -12,6 +13,7 @@ import {
   Loader2,
   AlertCircle,
   X,
+  ClipboardList,
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
 import { localDateString } from "@/lib/billing";
@@ -278,6 +280,14 @@ export default function ReportsPage() {
             Track daily, weekly, monthly, and yearly sales performance and
             stock reports
           </p>
+
+          <Link
+            href="/dashboard/reports/daily"
+            className="inline-flex items-center gap-1.5 mt-2 text-sm font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
+          >
+            <ClipboardList className="w-4 h-4" />
+            Daily Closing Report (PDF)
+          </Link>
         </div>
 
         {/* Date Filter */}

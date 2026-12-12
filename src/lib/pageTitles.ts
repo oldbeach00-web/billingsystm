@@ -18,6 +18,7 @@ const PAGE_TITLES: [prefix: string, title: string][] = [
   ["/dashboard/suppliers/purchases/", "Purchase Invoice"],
   ["/dashboard/suppliers/purchases", "Purchase Invoices"],
   ["/dashboard/suppliers", "Suppliers"],
+  ["/dashboard/reports/daily", "Daily Closing Report"],
   ["/dashboard/reports", "Reports"],
   ["/dashboard/history", "Change History"],
   ["/dashboard/settings", "Settings"],
