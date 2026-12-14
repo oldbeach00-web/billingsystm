@@ -18,7 +18,9 @@ import {
   Plus,
   Minus,
   Search,
+  Printer,
 } from "lucide-react";
+import { isLowStock as isLow, printStockList } from "@/lib/stockPrint";
 import { cn, formatDate } from "@/lib/utils";
 
 type Tab = "overview" | "movements";
@@ -246,11 +248,26 @@ export default function StockPage() {
       p.name.toLowerCase().includes(query) ||
       p.sku.toLowerCase().includes(query);
 
-    const isLowStock = p.stock_quantity <= p.min_stock_level;
+    const isLowStock = isLow(p);
     const matchesLowStock = showOnlyLowStock ? isLowStock : true;
 
     return matchesSearch && matchesLowStock;
   });
+
+  // Print All ignores the search and the filter; Print Low Stock prints the
+  // low-stock products that match the search (what the filter shows).
+  const lowStockProducts = products.filter((p) => {
+    const query = searchQuery.toLowerCase();
+    return isLow(p) && (p.name.toLowerCase().includes(query) || p.sku.toLowerCase().includes(query));
+  });
+
+  const handlePrint = (lowStockOnly: boolean) => {
+    const opened = printStockList(lowStockOnly ? lowStockProducts : products, {
+      lowStockOnly,
+      search: lowStockOnly ? searchQuery.trim() : "",
+    });
+    if (!opened) setError("The print window was blocked. Allow pop-ups for this site and try again.");
+  };
 
   return (
     <div className="space-y-6">
@@ -322,8 +339,32 @@ export default function StockPage() {
                 onChange={(e) => setShowOnlyLowStock(e.target.checked)}
                 className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
               />
-              Show Low Stock Only
+              Low Stock
             </label>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => handlePrint(false)}
+                disabled={isLoading || products.length === 0}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 text-sm font-medium rounded-lg hover:bg-gray-50 dark:hover:bg-gray-600 transition-colors disabled:opacity-50 whitespace-nowrap"
+              >
+                <Printer className="w-4 h-4" />
+                Print All
+              </button>
+              {showOnlyLowStock && (
+                <button
+                  type="button"
+                  onClick={() => handlePrint(true)}
+                  disabled={isLoading || lowStockProducts.length === 0}
+                  title={lowStockProducts.length === 0 ? "No products are low on stock" : undefined}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Printer className="w-4 h-4" />
+                  Print Low Stock ({lowStockProducts.length})
+                </button>
+              )}
+            </div>
           </div>
 
           {isLoading ? (
@@ -355,8 +396,7 @@ export default function StockPage() {
 
                 <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
                   {filteredProducts.map((prod) => {
-                    const isLowStock =
-                      prod.stock_quantity <= prod.min_stock_level;
+                    const isLowStock = isLow(prod);
 
                     return (
                       <tr
