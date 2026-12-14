@@ -179,7 +179,13 @@ export function BillPreview({
                         {formatCurrency(line.unit_price)}
                       </td>
                       <td className="px-3 py-3 text-right text-sm text-gray-700 dark:text-gray-300">
-                        {line.discount_percentage > 0 ? `${line.discount_percentage}%` : "—"}
+                        {line.discount_type === "amount"
+                          ? line.discount_amount > 0
+                            ? formatCurrency(line.discount_amount)
+                            : "—"
+                          : line.discount_percentage > 0
+                          ? `${line.discount_percentage}%`
+                          : "—"}
                       </td>
                       <td className="px-3 py-3 text-right text-sm text-gray-700 dark:text-gray-300 whitespace-nowrap">
                         {line.tax_rate > 0 ? (

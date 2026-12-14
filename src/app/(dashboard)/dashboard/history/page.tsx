@@ -61,6 +61,7 @@ const FIELD_LABEL: Record<string, string> = {
   cost_price: "Cost price",
   unit_cost: "Cost",
   discount_percentage: "Discount %",
+  discount_amount: "Discount ₹",
   tax_rate: "GST %",
   total: "Total",
   amount: "Amount",

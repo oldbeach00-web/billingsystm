@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
 import { GstRateInput } from "@/components/GstRateInput";
-import { computeLineAmounts, round2, toPaise, type SupplyType } from "@/lib/billing";
+import { computeLineAmounts, round2, toPaise, type DiscountType, type SupplyType } from "@/lib/billing";
 import { db } from "@/lib/db";
 import { fdb, initialAccountId, modeLabel, type FinanceAccount, type PaymentMode } from "@/lib/finance";
 import {
@@ -32,7 +32,11 @@ interface Line {
   quantity: number;
   unit: string | null;
   price: number;
+  /** % line discount, or ₹ when dtype is "amount" */
+  dtype: DiscountType;
   disc: number;
+  /** this line's ₹ share of the overall discount (kept when it is a ₹ discount) */
+  share: number;
   rate: number;
   total: number;
 }
@@ -58,7 +62,9 @@ export function CorrectPricesModal({
   onClose: () => void;
   onSaved: () => void | Promise<void>;
 }) {
-  const [doc, setDoc] = useState<{ total: number; tax: number; paid: number; supply: SupplyType; pct: number } | null>(null);
+  // overall: "percent" → each corrected line gets pct of its value;
+  // "amount" → each corrected line keeps its ₹ share (as the database does)
+  const [doc, setDoc] = useState<{ total: number; tax: number; paid: number; supply: SupplyType; pct: number; overall: DiscountType } | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [edits, setEdits] = useState<Record<string, Edit>>({});
   const [refundMode, setRefundMode] = useState<PaymentMode>("cash");
@@ -73,37 +79,63 @@ export function CorrectPricesModal({
     (async () => {
       if (kind === "sales") {
         const [{ data: inv, error: e1 }, { data: items, error: e2 }] = await Promise.all([
-          db.from("invoices").select("total_amount, tax_amount, amount_paid, supply_type, subtotal, discount_amount").eq("id", docId).single(),
-          db.from("invoice_items").select("id, description, quantity, unit_price, discount_percentage, tax_rate, total_amount, product:products(unit_of_measure)").eq("invoice_id", docId).order("created_at").order("id"),
+          db.from("invoices").select("total_amount, tax_amount, amount_paid, supply_type, subtotal, discount_amount, overall_discount_type, overall_discount_value").eq("id", docId).single(),
+          db.from("invoice_items").select("id, description, quantity, unit_price, discount_type, discount_percentage, discount_amount, tax_rate, tax_amount, total_amount, product:products(unit_of_measure)").eq("invoice_id", docId).order("created_at").order("id"),
         ]);
         if (cancelled) return;
         if (e1 || e2 || !inv) return setError((e1 || e2)?.message || "Could not load the invoice.");
-        const i = inv as { total_amount: number; tax_amount: number; amount_paid: number; supply_type: string | null; subtotal: number; discount_amount: number };
+        const i = inv as { total_amount: number; tax_amount: number; amount_paid: number; supply_type: string | null; subtotal: number; discount_amount: number; overall_discount_type: string | null; overall_discount_value: number | null };
+        const overall: DiscountType = i.overall_discount_type === "amount" ? "amount" : "percent";
         setDoc({
           total: Number(i.total_amount), tax: Number(i.tax_amount || 0), paid: Number(i.amount_paid),
           supply: i.supply_type === "inter" ? "inter" : "intra",
-          // the overall discount keeps the same percentage
-          pct: Number(i.subtotal) > 0 ? (Number(i.discount_amount || 0) / Number(i.subtotal)) * 100 : 0,
+          overall,
+          // the % entered on the bill; older bills: worked out from the amounts
+          pct:
+            overall === "percent" && i.overall_discount_value !== null && i.overall_discount_value !== undefined
+              ? Number(i.overall_discount_value)
+              : Number(i.subtotal) > 0
+              ? (Number(i.discount_amount || 0) / Number(i.subtotal)) * 100
+              : 0,
         });
         setLines(
-          (items as unknown as { id: string; description: string; quantity: number; unit_price: number; discount_percentage: number; tax_rate: number; total_amount: number; product: { unit_of_measure: string } | null }[]).map((x) => ({
-            id: x.id, description: x.description, quantity: Number(x.quantity), unit: x.product?.unit_of_measure ?? null,
-            price: Number(x.unit_price), disc: Number(x.discount_percentage || 0), rate: Number(x.tax_rate || 0), total: Number(x.total_amount),
-          }))
+          (items as unknown as { id: string; description: string; quantity: number; unit_price: number; discount_type: string | null; discount_percentage: number; discount_amount: number; tax_rate: number; tax_amount: number; total_amount: number; product: { unit_of_measure: string } | null }[]).map((x) => {
+            const dtype: DiscountType = x.discount_type === "amount" ? "amount" : "percent";
+            const net = round2(round2(Number(x.quantity) * Number(x.unit_price)) - Number(x.discount_amount || 0));
+            return {
+              id: x.id, description: x.description, quantity: Number(x.quantity), unit: x.product?.unit_of_measure ?? null,
+              price: Number(x.unit_price), dtype,
+              disc: dtype === "amount" ? Number(x.discount_amount || 0) : Number(x.discount_percentage || 0),
+              share: round2(net - (Number(x.total_amount) - Number(x.tax_amount || 0))),
+              rate: Number(x.tax_rate || 0), total: Number(x.total_amount),
+            };
+          })
         );
       } else {
         const [{ data: bill, error: e1 }, { data: items, error: e2 }] = await Promise.all([
-          fdb("supplier_bills").select("amount, tax_amount, amount_paid, supply_type").eq("id", docId).single(),
-          fdb("purchase_invoice_items").select("id, description, quantity, unit, unit_cost, discount_percentage, tax_rate, total_amount").eq("bill_id", docId).order("line_no"),
+          fdb("supplier_bills").select("amount, tax_amount, amount_paid, supply_type, overall_discount_type, overall_discount_value").eq("id", docId).single(),
+          fdb("purchase_invoice_items").select("id, description, quantity, unit, unit_cost, discount_type, discount_percentage, discount_amount, overall_discount_share, tax_rate, total_amount").eq("bill_id", docId).order("line_no"),
         ]);
         if (cancelled) return;
         if (e1 || e2 || !bill) return setError((e1 || e2)?.message || "Could not load the purchase invoice.");
-        setDoc({ total: Number(bill.amount), tax: Number(bill.tax_amount || 0), paid: Number(bill.amount_paid), supply: bill.supply_type === "inter" ? "inter" : "intra", pct: 0 });
+        const overall: DiscountType = bill.overall_discount_type === "amount" ? "amount" : "percent";
+        setDoc({
+          total: Number(bill.amount), tax: Number(bill.tax_amount || 0), paid: Number(bill.amount_paid),
+          supply: bill.supply_type === "inter" ? "inter" : "intra",
+          overall,
+          pct: overall === "percent" ? Number(bill.overall_discount_value || 0) : 0,
+        });
         setLines(
-          (items as { id: string; description: string; quantity: number; unit: string | null; unit_cost: number; discount_percentage: number; tax_rate: number; total_amount: number }[]).map((x) => ({
-            id: x.id, description: x.description, quantity: Number(x.quantity), unit: x.unit,
-            price: Number(x.unit_cost), disc: Number(x.discount_percentage || 0), rate: Number(x.tax_rate || 0), total: Number(x.total_amount),
-          }))
+          (items as { id: string; description: string; quantity: number; unit: string | null; unit_cost: number; discount_type: string | null; discount_percentage: number; discount_amount: number; overall_discount_share: number | null; tax_rate: number; total_amount: number }[]).map((x) => {
+            const dtype: DiscountType = x.discount_type === "amount" ? "amount" : "percent";
+            return {
+              id: x.id, description: x.description, quantity: Number(x.quantity), unit: x.unit,
+              price: Number(x.unit_cost), dtype,
+              disc: dtype === "amount" ? Number(x.discount_amount || 0) : Number(x.discount_percentage || 0),
+              share: Number(x.overall_discount_share || 0),
+              rate: Number(x.tax_rate || 0), total: Number(x.total_amount),
+            };
+          })
         );
       }
     })();
@@ -121,7 +153,19 @@ export function CorrectPricesModal({
   const newTotalFor = (l: Line) => {
     if (!doc || !isChanged(l)) return l.total;
     const e = edited(l);
-    return computeLineAmounts({ quantity: l.quantity, unit_price: num(e.price), discount_percentage: num(e.disc), tax_rate: e.rate }, doc.pct, doc.supply).total_amount;
+    return computeLineAmounts(
+      {
+        quantity: l.quantity,
+        unit_price: num(e.price),
+        discount_type: l.dtype,
+        discount_percentage: l.dtype === "percent" ? num(e.disc) : 0,
+        discount_value: l.dtype === "amount" ? num(e.disc) : 0,
+        tax_rate: e.rate,
+      },
+      doc.pct,
+      doc.supply,
+      doc.overall === "amount" ? l.share : undefined
+    ).total_amount;
   };
   const changed = lines.filter(isChanged);
   const newTotal = round2(lines.reduce((s, l) => s + newTotalFor(l), 0));
@@ -135,7 +179,11 @@ export function CorrectPricesModal({
     for (const l of changed) {
       const e = edited(l);
       if (!(num(e.price) >= 0)) return setError(`Enter a valid price for "${l.description}".`);
-      if (!(num(e.disc) >= 0 && num(e.disc) <= 100)) return setError(`Discount for "${l.description}" must be 0–100%.`);
+      if (l.dtype === "amount") {
+        const gross = round2(l.quantity * num(e.price));
+        if (!(num(e.disc) >= 0) || toPaise(num(e.disc)) > toPaise(gross))
+          return setError(`The ₹ discount for "${l.description}" must be between ₹0 and the line amount (${formatCurrency(gross)}).`);
+      } else if (!(num(e.disc) >= 0 && num(e.disc) <= 100)) return setError(`Discount for "${l.description}" must be 0–100%.`);
     }
     if (!(newTotal > 0)) return setError("The corrected total must be more than ₹0.");
     if (excess > 0 && kind === "purchase") {
@@ -150,9 +198,10 @@ export function CorrectPricesModal({
     setError(null);
     const payload = changed.map((l) => {
       const e = edited(l);
+      const disc = l.dtype === "amount" ? { discount_amount: round2(num(e.disc)) } : { discount_percentage: num(e.disc) };
       return kind === "sales"
-        ? { item_id: l.id, unit_price: round2(num(e.price)), discount_percentage: num(e.disc) }
-        : { item_id: l.id, unit_cost: round2(num(e.price)), discount_percentage: num(e.disc), tax_rate: e.rate };
+        ? { item_id: l.id, unit_price: round2(num(e.price)), ...disc }
+        : { item_id: l.id, unit_cost: round2(num(e.price)), ...disc, tax_rate: e.rate };
     });
     const { error: err } =
       kind === "sales"
@@ -199,14 +248,14 @@ export function CorrectPricesModal({
                       <span className="text-gray-500">{l.quantity} {l.unit || ""}</span>
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      Was {formatCurrency(l.price)}{l.disc ? ` · ${l.disc}% off` : ""}{kind === "purchase" ? ` · GST ${l.rate}%` : ""} → line {formatCurrency(l.total)}
+                      Was {formatCurrency(l.price)}{l.disc ? (l.dtype === "amount" ? ` · ${formatCurrency(l.disc)} off` : ` · ${l.disc}% off`) : ""}{kind === "purchase" ? ` · GST ${l.rate}%` : ""} → line {formatCurrency(l.total)}
                     </p>
                     <div className={cn("grid gap-2 mt-2", kind === "purchase" ? "grid-cols-3" : "grid-cols-2")}>
                       <Field label={kind === "sales" ? "Price (₹)" : "Cost (₹)"}>
                         <input type="number" min="0" step="0.01" value={e.price} onChange={(ev) => setEdits({ ...edits, [l.id]: { ...e, price: ev.target.value } })} className={cn(inputClass, "text-right")} aria-label="Corrected price" />
                       </Field>
-                      <Field label="Disc %">
-                        <input type="number" min="0" max="100" step="0.01" value={e.disc} onChange={(ev) => setEdits({ ...edits, [l.id]: { ...e, disc: ev.target.value } })} className={cn(inputClass, "text-right")} aria-label="Corrected discount" />
+                      <Field label={l.dtype === "amount" ? "Disc ₹" : "Disc %"}>
+                        <input type="number" min="0" max={l.dtype === "amount" ? undefined : 100} step="0.01" value={e.disc} onChange={(ev) => setEdits({ ...edits, [l.id]: { ...e, disc: ev.target.value } })} className={cn(inputClass, "text-right")} aria-label="Corrected discount" />
                       </Field>
                       {kind === "purchase" && (
                         <Field label="GST %">

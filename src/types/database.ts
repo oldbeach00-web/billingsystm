@@ -129,7 +129,11 @@ export interface Invoice {
   subtotal: number;
   /** Total GST on the invoice (0 when no item carries GST) */
   tax_amount: number;
+  /** overall discount in ₹ (its share is taken off each line before GST) */
   discount_amount: number;
+  /** overall discount as entered: a % or a fixed ₹ amount */
+  overall_discount_type?: "percent" | "amount";
+  overall_discount_value?: number | null;
   total_amount: number;
   amount_paid: number;
   amount_due: number;
@@ -159,6 +163,8 @@ export interface InvoiceItem {
   /** GST % charged on this line (0 for non-GST items) */
   tax_rate: number;
   tax_amount: number;
+  /** "percent" or "amount" (a fixed ₹ off the line) */
+  discount_type?: "percent" | "amount";
   discount_percentage: number;
   discount_amount: number;
   total_amount: number;

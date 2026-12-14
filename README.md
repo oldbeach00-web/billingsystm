@@ -74,6 +74,9 @@ NEXT_PUBLIC_APP_TIMEZONE=Asia/Kolkata
    recorded on the Change History page.
    Then `20261214000000_typed_gst_rates.sql`: GST rates can be typed (any
    rate from 0 to 100% with up to 2 decimals, e.g. 0.25, 3 or 40).
+   Then `20261215000000_fixed_discounts.sql`: discounts as a % or a fixed ₹
+   amount, per item and for the whole bill, on customer bills and purchase
+   invoices.
 7. In Settings, enter your shop name and address.
 8. Authentication → Providers → Email: turn **off** "Allow new users to sign up".
 

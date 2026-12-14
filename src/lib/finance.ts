@@ -135,6 +135,10 @@ export interface SupplierBill {
   tax_amount?: number;
   supply_type?: "intra" | "inter" | null;
   stock_updated?: boolean;
+  /** overall (whole-invoice) discount: as entered, and its ₹ total */
+  overall_discount_type?: "percent" | "amount";
+  overall_discount_value?: number | null;
+  overall_discount_amount?: number;
   created_at?: string;
 }
 
@@ -148,8 +152,12 @@ export interface PurchaseInvoiceItem {
   unit: string | null;
   quantity: number;
   unit_cost: number;
+  /** "percent" or "amount" (₹ off the line) */
+  discount_type?: "percent" | "amount";
   discount_percentage: number;
   discount_amount: number;
+  /** this line's share of the overall discount (₹) */
+  overall_discount_share?: number;
   taxable_amount: number;
   tax_rate: number;
   tax_amount: number;
