@@ -205,7 +205,15 @@ export default function PurchaseInvoicePage() {
                   <td className="px-3 py-2">{it.hsn_sac || "—"}</td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">{Number(it.quantity)} {it.unit || ""}</td>
                   <td className="px-3 py-2 text-right">{formatCurrency(it.unit_cost)}</td>
-                  <td className="px-3 py-2 text-right">{it.discount_amount > 0 ? formatCurrency(it.discount_amount) : "—"}</td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                    {it.discount_amount > 0 ? formatCurrency(it.discount_amount) : "—"}
+                    {it.discount_amount > 0 && it.discount_type !== "amount" && (
+                      <span className="block text-xs text-gray-500">{Number(it.discount_percentage)}%</span>
+                    )}
+                    {Number(it.overall_discount_share || 0) > 0 && (
+                      <span className="block text-xs text-gray-500">+ {formatCurrency(Number(it.overall_discount_share))} overall</span>
+                    )}
+                  </td>
                   <td className="px-3 py-2 text-right">{formatCurrency(it.taxable_amount)}</td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">{it.tax_rate > 0 ? `${formatCurrency(it.tax_amount)} (${Number(it.tax_rate)}%)` : "—"}</td>
                   <td className="px-3 py-2 text-right font-semibold">{formatCurrency(it.total_amount)}</td>
@@ -239,7 +247,15 @@ export default function PurchaseInvoicePage() {
           </div>
           <div className="text-sm text-gray-700 dark:text-gray-300" data-totals>
             <Line label="Items value" value={Number(bill.subtotal ?? bill.amount)} />
-            {Number(bill.discount_amount) > 0 && <Line label="Less: discount" value={-Number(bill.discount_amount)} />}
+            {round2(Number(bill.discount_amount) - Number(bill.overall_discount_amount || 0)) > 0 && (
+              <Line label="Less: item discounts" value={-round2(Number(bill.discount_amount) - Number(bill.overall_discount_amount || 0))} />
+            )}
+            {Number(bill.overall_discount_amount || 0) > 0 && (
+              <Line
+                label={`Less: overall discount${bill.overall_discount_type === "percent" && bill.overall_discount_value ? ` (${Number(bill.overall_discount_value)}%)` : ""}`}
+                value={-Number(bill.overall_discount_amount)}
+              />
+            )}
             <Line label="Taxable value" value={round2(bill.amount - Number(bill.tax_amount || 0))} />
             {bill.supply_type === "inter" ? <Line label="IGST" value={gst.igst} /> : (<><Line label="CGST" value={gst.cgst} /><Line label="SGST" value={gst.sgst} /></>)}
             <Line label="Invoice total" value={bill.amount} strong />

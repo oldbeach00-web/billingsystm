@@ -18,14 +18,18 @@ import {
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
 import { GstRateInput } from "@/components/GstRateInput";
+import { DiscountInput } from "@/components/DiscountInput";
 import {
   clampNumber,
   computeInvoiceTotals,
   computeLineAmounts,
   computePaymentStatus,
+  type DiscountType,
   INDIAN_STATES,
   isValidGstRate,
+  lineNet,
   localDateString,
+  priceLines,
   productGstRate,
   round2,
   splitGst,
@@ -51,7 +55,11 @@ export interface BillLineItem {
   description: string;
   quantity: number;
   unit_price: number;
+  /** "percent" (discount_percentage) or "amount" (discount_value ₹ off) */
+  discount_type: DiscountType;
   discount_percentage: number;
+  /** ₹ off this line when discount_type is "amount" */
+  discount_value: number;
   /** GST % added on top: the product's rate, or chosen for a custom line */
   tax_rate: number;
   discount_amount: number;
@@ -87,13 +95,17 @@ type DraftInvoiceRow = {
   notes: string | null;
   subtotal: number;
   discount_amount: number;
+  overall_discount_type: string | null;
+  overall_discount_value: number | null;
   customer: Customer | null;
   items: {
     product_id: string | null;
     description: string;
     quantity: number;
     unit_price: number;
+    discount_type: string | null;
     discount_percentage: number;
+    discount_amount: number;
     tax_rate: number;
   }[];
 };
@@ -113,7 +125,9 @@ function sanitizeLine<T extends BillLineItem | Omit<BillLineItem, "discount_amou
     ...line,
     quantity: clampNumber(Number(line.quantity), 0),
     unit_price: clampNumber(Number(line.unit_price), 0),
+    discount_type: line.discount_type === "amount" ? "amount" : "percent",
     discount_percentage: clampNumber(Number(line.discount_percentage), 0, 100),
+    discount_value: round2(clampNumber(Number(line.discount_value), 0)),
     // A product line always carries the product's own GST setting; a custom
     // line may use any rate from 0 to 100% (anything else falls back to 0%).
     tax_rate: line.product
@@ -147,7 +161,9 @@ function newLineItem(product?: Product): BillLineItem {
     description: product?.name ?? "",
     quantity: 1,
     unit_price: product?.unit_price ?? 0,
+    discount_type: "percent" as DiscountType,
     discount_percentage: 0,
+    discount_value: 0,
     tax_rate: productGstRate(product),
     discount_amount: 0,
     total_amount: 0,
@@ -186,6 +202,8 @@ export default function NewInvoicePage() {
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<BillLineItem[]>([newLineItem()]);
   const [globalDiscount, setGlobalDiscount] = useState(0);
+  // Overall discount as a % of the bill or a fixed ₹ amount
+  const [globalDiscountType, setGlobalDiscountType] = useState<DiscountType>("percent");
 
   // Stage 6 Payment state: the bill can be paid by Cash, UPI or both
   const [cashInput, setCashInput] = useState("0");
@@ -243,7 +261,7 @@ export default function NewInvoicePage() {
       if (fromDraftId) {
         const { data: draftData, error: draftErr } = await db
           .from("invoices")
-          .select("id, invoice_number, status, issue_date, due_date, notes, subtotal, discount_amount, customer:customers(*), items:invoice_items(product_id, description, quantity, unit_price, discount_percentage, tax_rate)")
+          .select("id, invoice_number, status, issue_date, due_date, notes, subtotal, discount_amount, overall_discount_type, overall_discount_value, customer:customers(*), items:invoice_items(product_id, description, quantity, unit_price, discount_type, discount_percentage, discount_amount, tax_rate)")
           .eq("id", fromDraftId)
           .maybeSingle();
         if (cancelled) return;
@@ -280,17 +298,31 @@ export default function NewInvoicePage() {
                     description: it.description,
                     quantity: Number(it.quantity),
                     unit_price: Number(it.unit_price),
+                    discount_type: it.discount_type === "amount" ? "amount" : "percent",
                     discount_percentage: Number(it.discount_percentage),
+                    discount_value: it.discount_type === "amount" ? Number(it.discount_amount) : 0,
                     tax_rate: Number(it.tax_rate),
                   })
                 )
               : [newLineItem()]
           );
-          // The draft stores the overall discount as an amount; turn it back into a %
+          // The overall discount as entered (% or ₹). Drafts saved before
+          // ₹ discounts only stored the amount: turn it back into a %.
           const sub = Number(draftInv.subtotal);
-          setGlobalDiscount(
-            sub > 0 ? clampNumber(round2((Number(draftInv.discount_amount) / sub) * 100), 0, 100) : 0
-          );
+          if (draftInv.overall_discount_value !== null && draftInv.overall_discount_value !== undefined) {
+            const t: DiscountType = draftInv.overall_discount_type === "amount" ? "amount" : "percent";
+            setGlobalDiscountType(t);
+            setGlobalDiscount(
+              t === "amount"
+                ? round2(clampNumber(Number(draftInv.overall_discount_value), 0))
+                : clampNumber(Number(draftInv.overall_discount_value), 0, 100)
+            );
+          } else {
+            setGlobalDiscountType("percent");
+            setGlobalDiscount(
+              sub > 0 ? clampNumber(round2((Number(draftInv.discount_amount) / sub) * 100), 0, 100) : 0
+            );
+          }
           setIssueDate(localDateString());
           setDueDate(draftInv.due_date);
           setNotes(draftInv.notes ?? "");
@@ -313,6 +345,7 @@ export default function NewInvoicePage() {
             customerSearch: string;
             lines: BillLineItem[];
             globalDiscount: number;
+            globalDiscountType?: DiscountType;
             issueDate: string;
             dueDate: string;
             notes: string;
@@ -354,8 +387,12 @@ export default function NewInvoicePage() {
               ? relinkedLines
               : [newLineItem()]
           );
+          const savedType: DiscountType = saved.globalDiscountType === "amount" ? "amount" : "percent";
+          setGlobalDiscountType(savedType);
           setGlobalDiscount(
-            clampNumber(Number(saved.globalDiscount ?? 0), 0, 100)
+            savedType === "amount"
+              ? round2(clampNumber(Number(saved.globalDiscount ?? 0), 0))
+              : clampNumber(Number(saved.globalDiscount ?? 0), 0, 100)
           );
           setIssueDate(saved.issueDate);
           setDueDate(saved.dueDate);
@@ -394,6 +431,7 @@ export default function NewInvoicePage() {
         customerSearch,
         lines,
         globalDiscount,
+        globalDiscountType,
         issueDate,
         dueDate,
         notes,
@@ -419,6 +457,7 @@ export default function NewInvoicePage() {
     customerSearch,
     lines,
     globalDiscount,
+    globalDiscountType,
     issueDate,
     dueDate,
     notes,
@@ -443,6 +482,7 @@ export default function NewInvoicePage() {
     setCustomerSearch("");
     setLines([newLineItem()]);
     setGlobalDiscount(0);
+    setGlobalDiscountType("percent");
     setIssueDate(localDateString());
 
     const d = new Date();
@@ -491,20 +531,28 @@ export default function NewInvoicePage() {
   // is set and differs. Mirrors create_invoice() on the server.
   const supplyType = supplyTypeFor(shopState, customer.is_walk_in ? "" : customer.state);
 
+  // Lines that will be saved (blank rows are left out). A ₹ overall
+  // discount is split across exactly these lines, as the server does.
+  const billableLines = lines.filter((l) => l.description.trim());
+  const overallDiscount = { type: globalDiscountType, value: globalDiscount };
+  const billablePriced = priceLines(billableLines, overallDiscount, supplyType);
+  const pricedById = new Map(billableLines.map((l, i) => [l.id, billablePriced[i]]));
+
   const pricedLines: BillLineItem[] = lines.map((l) => {
-    const amounts = computeLineAmounts(l, globalDiscount, supplyType);
+    const amounts =
+      pricedById.get(l.id) ??
+      computeLineAmounts(l, globalDiscountType === "percent" ? globalDiscount : 0, supplyType);
     return {
       ...l,
+      discount_amount: amounts.discount_amount,
       tax_amount: amounts.tax_amount,
       total_amount: amounts.total_amount,
     };
   });
 
-  const totals = computeInvoiceTotals(
-    lines
-      .filter((l) => l.description.trim())
-      .map((l) => computeLineAmounts(l, globalDiscount, supplyType))
-  );
+  const totals = computeInvoiceTotals(billablePriced);
+  // Bill value after item discounts: the most a ₹ overall discount can be
+  const netBeforeOverall = round2(billableLines.reduce((sum, l) => sum + lineNet(l), 0));
 
   const subtotal = totals.subtotal;
   const globalDiscountAmt = totals.discount_amount;
@@ -638,6 +686,26 @@ export default function NewInvoicePage() {
     []
   );
 
+  // Switch a line between % and ₹, keeping the same discount in rupees
+  const setLineDiscountType = useCallback((id: string, type: DiscountType) => {
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.id !== id || l.discount_type === type) return l;
+        const gross = round2(l.quantity * l.unit_price);
+        const off = computeLineAmounts(l).discount_amount;
+        return computeLine(
+          type === "amount"
+            ? { ...l, discount_type: "amount", discount_value: off }
+            : {
+                ...l,
+                discount_type: "percent",
+                discount_percentage: gross > 0 ? clampNumber(round2((off / gross) * 100), 0, 100) : 0,
+              }
+        );
+      })
+    );
+  }, []);
+
   const searchLower =
     productSearch.trim().toLowerCase();
 
@@ -693,8 +761,30 @@ export default function NewInvoicePage() {
       return;
     }
 
-    if (!(globalDiscount >= 0 && globalDiscount <= 100)) {
+    const tooMuchOff = validLines.find(
+      (l) =>
+        l.discount_type === "amount" &&
+        toPaise(l.discount_value) > toPaise(round2(Number(l.quantity) * Number(l.unit_price)))
+    );
+    if (tooMuchOff) {
+      setError(
+        `The ₹ discount on "${tooMuchOff.description.trim()}" (${formatCurrency(tooMuchOff.discount_value)}) is more than the line amount (${formatCurrency(round2(Number(tooMuchOff.quantity) * Number(tooMuchOff.unit_price)))}).`
+      );
+      return;
+    }
+
+    if (globalDiscountType === "percent" && !(globalDiscount >= 0 && globalDiscount <= 100)) {
       setError("Overall discount must be between 0 and 100%.");
+      return;
+    }
+    if (globalDiscountType === "amount" && !(globalDiscount >= 0)) {
+      setError("Overall discount cannot be negative.");
+      return;
+    }
+    if (globalDiscountType === "amount" && toPaise(globalDiscount) > toPaise(netBeforeOverall)) {
+      setError(
+        `Overall discount (${formatCurrency(globalDiscount)}) cannot be more than the bill amount after item discounts (${formatCurrency(netBeforeOverall)}).`
+      );
       return;
     }
 
@@ -812,7 +902,9 @@ export default function NewInvoicePage() {
         description: l.description.trim(),
         quantity: l.quantity,
         unit_price: l.unit_price,
-        discount_percentage: l.discount_percentage,
+        discount_type: l.discount_type,
+        discount_percentage: l.discount_type === "percent" ? l.discount_percentage : 0,
+        discount_amount: l.discount_type === "amount" ? round2(l.discount_value) : 0,
         // Only used for custom lines; product lines use the product's GST
         tax_rate: l.tax_rate,
       }));
@@ -824,7 +916,8 @@ export default function NewInvoicePage() {
           p_is_draft: isDraft,
           p_issue_date: issueDate,
           p_due_date: dueDate,
-          p_overall_discount_pct: globalDiscount,
+          p_overall_discount_type: globalDiscountType,
+          p_overall_discount_value: globalDiscount,
           p_notes: notes || null,
           p_items: itemsPayload,
           // One payment row per method, e.g. ₹200 UPI + ₹300 Cash
@@ -841,7 +934,7 @@ export default function NewInvoicePage() {
         const rpcError = rpcErr as { code?: string; message?: string };
         throw new Error(
           rpcError.code === "PGRST202"
-            ? "The database is missing the split-payment create_invoice function. Run supabase/migrations/20261117010000_split_payments.sql first."
+            ? "The database is missing the discount-aware create_invoice function. Run supabase/migrations/20261215000000_fixed_discounts.sql first."
             : rpcError.message || "Error creating invoice."
         );
       }
@@ -1384,8 +1477,8 @@ export default function NewInvoicePage() {
                       <th className="pb-2 text-right w-28">
                         Price
                       </th>
-                      <th className="pb-2 text-right w-20">
-                        Disc%
+                      <th className="pb-2 text-right w-28">
+                        Disc (% / ₹)
                       </th>
                       <th className="pb-2 text-right w-20">
                         GST
@@ -1480,25 +1573,37 @@ export default function NewInvoicePage() {
                         </td>
 
                         <td className="py-2 px-1">
-                          <input
-                            type="number"
-                            min="0"
-                            max="100"
-                            step="0.1"
+                          <DiscountInput
+                            type={line.discount_type}
                             value={
-                              line.discount_percentage
+                              line.discount_type === "amount"
+                                ? line.discount_value
+                                : line.discount_percentage
                             }
-                            onChange={(e) =>
+                            invalid={
+                              line.discount_type === "amount" &&
+                              toPaise(line.discount_value) >
+                                toPaise(round2(line.quantity * line.unit_price))
+                            }
+                            onValueChange={(v) =>
                               updateLine(
                                 line.id,
-                                "discount_percentage",
-                                parseFloat(
-                                  e.target.value
-                                ) || 0
+                                line.discount_type === "amount"
+                                  ? "discount_value"
+                                  : "discount_percentage",
+                                parseFloat(v) || 0
                               )
                             }
-                            className="w-full px-2 py-1.5 text-sm text-right border border-gray-200 dark:border-gray-600 rounded dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                            onTypeChange={(t) => setLineDiscountType(line.id, t)}
+                            ariaLabel={`Discount for ${line.description || "item"}`}
                           />
+                          {line.discount_amount > 0 && (
+                            <span className="mt-0.5 block text-right text-[10px] text-gray-500 dark:text-gray-400">
+                              {line.discount_type === "amount"
+                                ? `${round2((line.discount_amount / (round2(line.quantity * line.unit_price) || 1)) * 100)}%`
+                                : `− ${formatCurrency(line.discount_amount)}`}
+                            </span>
+                          )}
                         </td>
 
                         <td className="py-2 px-1 text-right text-sm text-gray-700 dark:text-gray-300 whitespace-nowrap">
@@ -1631,25 +1736,39 @@ export default function NewInvoicePage() {
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-gray-500 dark:text-gray-400 whitespace-nowrap">
-                    Overall Discount (%)
+                    Overall Discount
                   </span>
 
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.1"
+                  <DiscountInput
+                    type={globalDiscountType}
                     value={globalDiscount}
-                    onChange={(e) =>
-                      setGlobalDiscount(
-                        clampNumber(
-                          parseFloat(e.target.value),
-                          0,
-                          100
-                        )
-                      )
+                    invalid={
+                      globalDiscountType === "amount" &&
+                      toPaise(globalDiscount) > toPaise(netBeforeOverall)
                     }
-                    className="w-20 px-2 py-1 text-sm text-right border border-gray-300 dark:border-gray-600 rounded dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    onValueChange={(v) => {
+                      const n = parseFloat(v);
+                      setGlobalDiscount(
+                        globalDiscountType === "percent"
+                          ? clampNumber(n, 0, 100)
+                          : clampNumber(n, 0)
+                      );
+                    }}
+                    onTypeChange={(t) => {
+                      // Keep the same discount when switching % ⇄ ₹
+                      if (t === "amount") {
+                        setGlobalDiscount(totals.discount_amount);
+                      } else {
+                        setGlobalDiscount(
+                          netBeforeOverall > 0
+                            ? clampNumber(round2((totals.discount_amount / netBeforeOverall) * 100), 0, 100)
+                            : 0
+                        );
+                      }
+                      setGlobalDiscountType(t);
+                    }}
+                    ariaLabel="Overall discount"
+                    className="w-32"
                   />
                 </div>
 
@@ -1657,6 +1776,7 @@ export default function NewInvoicePage() {
                   <div className="flex justify-between text-red-600 dark:text-red-400">
                     <span>
                       Discount
+                      {globalDiscountType === "percent" ? ` (${globalDiscount}%)` : ""}
                     </span>
 
                     <span>

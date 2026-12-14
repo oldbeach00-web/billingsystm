@@ -1,9 +1,10 @@
 /**
  * Billing math shared by the invoice, payment and report screens.
  *
- * Must stay in sync with public.create_invoice() in
- * supabase/migrations/20261207000000_per_product_gst.sql,
- * which recomputes these amounts on the server and is authoritative.
+ * Must stay in sync with public.create_invoice() and
+ * public.create_purchase_invoice() in
+ * supabase/migrations/20261215000000_fixed_discounts.sql,
+ * which recompute these amounts on the server and are authoritative.
  *
  * GST is "extra": the selling price excludes GST, and GST is added on top of
  * each line after its discounts. Within the shop's state the GST is CGST + SGST
@@ -28,12 +29,32 @@ export function clampNumber(value: number, min: number, max = Infinity): number 
   return Math.min(max, Math.max(min, value));
 }
 
+/** A discount entered as a percentage or as a fixed rupee amount. */
+export type DiscountType = "percent" | "amount";
+
 export interface LineInput {
   quantity: number;
   unit_price: number;
+  /** used when discount_type is "percent" (the default) */
   discount_percentage: number;
+  /** "percent" (default) or "amount" (₹ off this line) */
+  discount_type?: DiscountType;
+  /** ₹ off this line, used when discount_type is "amount" */
+  discount_value?: number;
   /** GST % added on top (0 for non-GST items) */
   tax_rate?: number;
+}
+
+/**
+ * The line's own discount in ₹. A ₹ discount is rounded to paise and kept
+ * within 0 … gross (the server refuses more than the line amount, so the
+ * screen checks that before saving). Mirrors private.line_discount().
+ */
+export function lineDiscountAmount(gross: number, line: Pick<LineInput, "discount_type" | "discount_percentage" | "discount_value">): number {
+  if (line.discount_type === "amount") {
+    return round2(clampNumber(Number(line.discount_value), 0, gross));
+  }
+  return round2(gross * (Number(line.discount_percentage) / 100));
 }
 
 export interface LineAmounts {
@@ -53,16 +74,24 @@ export interface LineAmounts {
   total_amount: number;
 }
 
-/** Computes one line: line discount first, then its share of the overall discount. */
+/**
+ * Computes one line: line discount first, then its share of the overall
+ * discount: `overallDiscountPct` of the line, or a ₹ share given directly
+ * (see priceLines, which splits a ₹ overall discount across lines).
+ */
 export function computeLineAmounts(
   line: LineInput,
   overallDiscountPct = 0,
-  supplyType: SupplyType = "intra"
+  supplyType: SupplyType = "intra",
+  overallShare?: number
 ): LineAmounts {
   const gross_amount = round2(line.quantity * line.unit_price);
-  const discount_amount = round2(gross_amount * (line.discount_percentage / 100));
+  const discount_amount = lineDiscountAmount(gross_amount, line);
   const net = round2(gross_amount - discount_amount);
-  const overall_discount_share = round2(net * (overallDiscountPct / 100));
+  const overall_discount_share =
+    overallShare !== undefined
+      ? round2(clampNumber(overallShare, 0, net))
+      : round2(net * (overallDiscountPct / 100));
   const taxable_amount = round2(net - overall_discount_share);
   const tax_rate = Number(line.tax_rate) || 0;
   // CGST = SGST = taxable × rate/2, each rounded; IGST = taxable × rate
@@ -81,6 +110,63 @@ export function computeLineAmounts(
     tax_amount,
     total_amount,
   };
+}
+
+/**
+ * Splits a ₹ amount across lines in proportion to their values, in paise.
+ * The shares add up exactly to the amount and no share is above its line:
+ * each line gets the floor of its exact share, and the paise left over go
+ * to the lines with the largest remainders (earlier line on a tie).
+ * Mirrors private.allocate_discount() in the database. The amount is capped
+ * at the lines' total (the screen refuses more before saving).
+ */
+export function allocateDiscount(nets: number[], amount: number): number[] {
+  const paise = nets.map((n) => BigInt(Math.max(0, toPaise(n))));
+  const total = paise.reduce((a, b) => a + b, BigInt(0));
+  let d = BigInt(Math.max(0, toPaise(amount)));
+  if (d > total) d = total;
+  if (total === BigInt(0) || d === BigInt(0)) return nets.map(() => 0);
+  const floors = paise.map((n) => (d * n) / total);
+  const rems = paise.map((n) => (d * n) % total);
+  let left = Number(d - floors.reduce((a, b) => a + b, BigInt(0)));
+  const order = rems
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => (a.r === b.r ? a.i - b.i : a.r > b.r ? -1 : 1));
+  for (const { i } of order) {
+    if (left <= 0) break;
+    floors[i] += BigInt(1);
+    left--;
+  }
+  return floors.map((f) => Number(f) / 100);
+}
+
+export interface OverallDiscount {
+  type: DiscountType;
+  /** % (0–100) or ₹ */
+  value: number;
+}
+
+/** Line value after its own discount, before the overall discount. */
+export function lineNet(line: LineInput): number {
+  const gross = round2(line.quantity * line.unit_price);
+  return round2(gross - lineDiscountAmount(gross, line));
+}
+
+/**
+ * Prices every line of a bill with its own discount (% or ₹) and the overall
+ * discount (% of each line, or ₹ split across the lines). Same maths as
+ * create_invoice() / create_purchase_invoice() in the database.
+ */
+export function priceLines(
+  lines: LineInput[],
+  overall: OverallDiscount,
+  supplyType: SupplyType = "intra"
+): LineAmounts[] {
+  if (overall.type === "amount") {
+    const shares = allocateDiscount(lines.map(lineNet), overall.value);
+    return lines.map((l, i) => computeLineAmounts(l, 0, supplyType, shares[i]));
+  }
+  return lines.map((l) => computeLineAmounts(l, overall.value, supplyType));
 }
 
 export interface InvoiceTotals {

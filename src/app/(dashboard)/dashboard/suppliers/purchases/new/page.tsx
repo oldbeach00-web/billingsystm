@@ -6,9 +6,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Plus, Search, Trash2 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
 import { GstRateInput } from "@/components/GstRateInput";
+import { DiscountInput } from "@/components/DiscountInput";
 import {
-  computeLineAmounts,
+  clampNumber,
+  type DiscountType,
+  lineNet,
   localDateString,
+  priceLines,
   productGstRate,
   round2,
   splitGst,
@@ -60,7 +64,10 @@ interface Line {
   unit: string;
   quantity: string;
   unit_cost: string;
-  discount_percentage: string;
+  /** "percent": discount is a %; "amount": discount is ₹ off the line */
+  discount_type: DiscountType;
+  /** the % or ₹ typed */
+  discount: string;
   tax_rate: number;
 }
 
@@ -116,6 +123,9 @@ function NewPurchaseInvoice() {
   const [updateCost, setUpdateCost] = useState(true);
   const [lines, setLines] = useState<Line[]>([]);
   const [payments, setPayments] = useState<PaymentRow[]>([]);
+  // Overall discount on the whole invoice: % of each line or ₹ split across them
+  const [overallType, setOverallType] = useState<DiscountType>("percent");
+  const [overallInput, setOverallInput] = useState("0");
   const [search, setSearch] = useState("");
   const [isSaving, setIsSaving] = useState(false);
 
@@ -123,29 +133,30 @@ function NewPurchaseInvoice() {
   const supplyType: SupplyType = supplyOverride ?? supplyFromGstin(shopGstin, supplier?.gstin);
 
   // ── line maths (same as the database function) ──
-  const priced = lines.map((l) => ({
-    line: l,
-    amounts: computeLineAmounts(
-      {
-        quantity: num(l.quantity),
-        unit_price: num(l.unit_cost),
-        discount_percentage: num(l.discount_percentage),
-        tax_rate: l.tax_rate,
-      },
-      0,
-      supplyType
-    ),
-  }));
+  const asInput = (l: Line) => ({
+    quantity: num(l.quantity),
+    unit_price: num(l.unit_cost),
+    discount_type: l.discount_type,
+    discount_percentage: l.discount_type === "percent" ? num(l.discount) : 0,
+    discount_value: l.discount_type === "amount" ? num(l.discount) : 0,
+    tax_rate: l.tax_rate,
+  });
+  const overallValue = num(overallInput);
+  const lineAmounts = priceLines(lines.map(asInput), { type: overallType, value: overallValue }, supplyType);
+  const priced = lines.map((l, i) => ({ line: l, amounts: lineAmounts[i] }));
   const totals = priced.reduce(
     (t, { amounts }) => ({
       gross: round2(t.gross + amounts.gross_amount),
       discount: round2(t.discount + amounts.discount_amount),
+      overall: round2(t.overall + amounts.overall_discount_share),
       taxable: round2(t.taxable + amounts.taxable_amount),
       tax: round2(t.tax + amounts.tax_amount),
       total: round2(t.total + amounts.total_amount),
     }),
-    { gross: 0, discount: 0, taxable: 0, tax: 0, total: 0 }
+    { gross: 0, discount: 0, overall: 0, taxable: 0, tax: 0, total: 0 }
   );
+  // Value after item discounts: the most a ₹ overall discount can be
+  const netBeforeOverall = round2(lines.reduce((s, l) => s + lineNet(asInput(l)), 0));
   const gst = splitGst(totals.tax, supplyType);
   const paid = round2(payments.reduce((s, p) => s + num(p.amount), 0));
   const balance = round2(totals.total - paid);
@@ -169,7 +180,8 @@ function NewPurchaseInvoice() {
         unit: p.unit_of_measure ?? "",
         quantity: "1",
         unit_cost: p.cost_price ? String(p.cost_price) : "",
-        discount_percentage: "0",
+        discount_type: "percent",
+        discount: "0",
         tax_rate: productGstRate(p),
       },
     ]);
@@ -178,10 +190,31 @@ function NewPurchaseInvoice() {
   const addCustom = () =>
     setLines((ls) => [
       ...ls,
-      { key: nextKey(), product_id: null, description: "", hsn_sac: "", unit: "", quantity: "1", unit_cost: "", discount_percentage: "0", tax_rate: 0 },
+      { key: nextKey(), product_id: null, description: "", hsn_sac: "", unit: "", quantity: "1", unit_cost: "", discount_type: "percent", discount: "0", tax_rate: 0 },
     ]);
   const setLine = (key: string, patch: Partial<Line>) =>
     setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  // Switch a line between % and ₹, keeping the same discount in rupees
+  const setLineDiscountType = (key: string, type: DiscountType) =>
+    setLines((ls) =>
+      ls.map((l) => {
+        if (l.key !== key || l.discount_type === type) return l;
+        const gross = round2(num(l.quantity) * num(l.unit_cost));
+        const off = round2(gross - lineNet(asInput(l)));
+        return type === "amount"
+          ? { ...l, discount_type: "amount", discount: String(off) }
+          : { ...l, discount_type: "percent", discount: String(gross > 0 ? clampNumber(round2((off / gross) * 100), 0, 100) : 0) };
+      })
+    );
+  const switchOverallType = (type: DiscountType) => {
+    if (type === overallType) return;
+    setOverallInput(
+      type === "amount"
+        ? String(totals.overall)
+        : String(netBeforeOverall > 0 ? clampNumber(round2((totals.overall / netBeforeOverall) * 100), 0, 100) : 0)
+    );
+    setOverallType(type);
+  };
 
   const addPayment = () =>
     setPayments((ps) => [
@@ -204,9 +237,16 @@ function NewPurchaseInvoice() {
       if (!l.description.trim()) return `Line ${i + 1}: enter a description.`;
       if (!(num(l.quantity) > 0)) return `Line ${i + 1}: quantity must be more than 0.`;
       if (num(l.unit_cost) < 0 || l.unit_cost.trim() === "") return `Line ${i + 1}: enter the cost.`;
-      const d = num(l.discount_percentage);
-      if (d < 0 || d > 100) return `Line ${i + 1}: discount must be 0–100%.`;
+      const d = num(l.discount);
+      if (d < 0) return `Line ${i + 1}: discount cannot be negative.`;
+      if (l.discount_type === "percent" && d > 100) return `Line ${i + 1}: discount must be 0–100%.`;
+      if (l.discount_type === "amount" && toPaise(d) > toPaise(round2(num(l.quantity) * num(l.unit_cost))))
+        return `Line ${i + 1}: the ₹ discount is more than the line amount.`;
     }
+    if (overallValue < 0) return "Overall discount cannot be negative.";
+    if (overallType === "percent" && overallValue > 100) return "Overall discount must be 0–100%.";
+    if (overallType === "amount" && toPaise(overallValue) > toPaise(netBeforeOverall))
+      return `Overall discount cannot be more than ${formatCurrency(netBeforeOverall)} (the value after item discounts).`;
     if (!(totals.total > 0)) return "The invoice total must be more than ₹0.";
     if (dueDate && dueDate < billDate) return "The due date cannot be before the invoice date.";
     for (const p of payments) {
@@ -240,7 +280,9 @@ function NewPurchaseInvoice() {
         hsn_sac: l.hsn_sac.trim() || null,
         quantity: num(l.quantity),
         unit_cost: num(l.unit_cost),
-        discount_percentage: num(l.discount_percentage),
+        discount_type: l.discount_type,
+        discount_percentage: l.discount_type === "percent" ? num(l.discount) : 0,
+        discount_amount: l.discount_type === "amount" ? round2(num(l.discount)) : 0,
         tax_rate: l.tax_rate,
       })),
       p_payments: payments.map((p) => ({
@@ -249,13 +291,15 @@ function NewPurchaseInvoice() {
         amount: round2(num(p.amount)),
         reference: p.reference.trim() || null,
       })),
+      p_overall_discount_type: overallType,
+      p_overall_discount_value: round2(overallValue),
     });
     setIsSaving(false);
     if (err) {
       const e = err as { code?: string; message?: string };
       setError(
         e.code === "PGRST202"
-          ? "The database is missing the purchase invoice function. Run supabase/migrations/20261211000000_purchase_invoices.sql first."
+          ? "The database is missing the discount-aware purchase invoice function. Run supabase/migrations/20261215000000_fixed_discounts.sql first."
           : e.message || "Could not save the purchase invoice."
       );
       return;
@@ -360,7 +404,7 @@ function NewPurchaseInvoice() {
                     <th className="px-2 py-2 text-left">HSN</th>
                     <th className="px-2 py-2 text-right">Qty</th>
                     <th className="px-2 py-2 text-right">Cost / unit</th>
-                    <th className="px-2 py-2 text-right">Disc %</th>
+                    <th className="px-2 py-2 text-right">Disc (% / ₹)</th>
                     <th className="px-2 py-2 text-right">GST %</th>
                     <th className="px-2 py-2 text-right">Taxable</th>
                     <th className="px-2 py-2 text-right">GST</th>
@@ -390,7 +434,28 @@ function NewPurchaseInvoice() {
                         </div>
                       </td>
                       <td className="px-2 py-2 w-28"><input type="number" min="0" step="0.01" value={l.unit_cost} onChange={(e) => setLine(l.key, { unit_cost: e.target.value })} className={cn(inputClass, "text-right")} aria-label="Cost per unit" /></td>
-                      <td className="px-2 py-2 w-20"><input type="number" min="0" max="100" step="0.01" value={l.discount_percentage} onChange={(e) => setLine(l.key, { discount_percentage: e.target.value })} className={cn(inputClass, "text-right")} aria-label="Discount percent" /></td>
+                      <td className="px-2 py-2 w-32">
+                        <DiscountInput
+                          type={l.discount_type}
+                          value={l.discount}
+                          invalid={
+                            num(l.discount) < 0 ||
+                            (l.discount_type === "percent" && num(l.discount) > 100) ||
+                            (l.discount_type === "amount" && toPaise(num(l.discount)) > toPaise(a.gross_amount))
+                          }
+                          onValueChange={(v) => setLine(l.key, { discount: v })}
+                          onTypeChange={(t) => setLineDiscountType(l.key, t)}
+                          ariaLabel="Discount"
+                          className="py-0.5"
+                        />
+                        {a.discount_amount > 0 && (
+                          <span className="block text-right text-[10px] text-gray-500 mt-0.5">
+                            {l.discount_type === "amount"
+                              ? `${a.gross_amount > 0 ? round2((a.discount_amount / a.gross_amount) * 100) : 0}%`
+                              : `− ${formatCurrency(a.discount_amount)}`}
+                          </span>
+                        )}
+                      </td>
                       <td className="px-2 py-2 w-24">
                         <GstRateInput value={l.tax_rate} onChange={(rate) => setLine(l.key, { tax_rate: rate })} className={inputClass} ariaLabel="GST percent" />
                       </td>
@@ -443,7 +508,29 @@ function NewPurchaseInvoice() {
             <div className={cn(cardClass, "p-5 text-sm text-gray-700 dark:text-gray-300")} data-summary>
               <h3 className="font-semibold text-gray-900 dark:text-white mb-3">Summary</h3>
               <SumRow label="Items value" value={totals.gross} />
-              {totals.discount > 0 && <SumRow label="Less: discount" value={-totals.discount} />}
+              {totals.discount > 0 && <SumRow label="Less: item discounts" value={-totals.discount} />}
+              <div className="flex items-center justify-between gap-3 py-1">
+                <span>Overall discount</span>
+                <DiscountInput
+                  type={overallType}
+                  value={overallInput}
+                  invalid={
+                    overallValue < 0 ||
+                    (overallType === "percent" && overallValue > 100) ||
+                    (overallType === "amount" && toPaise(overallValue) > toPaise(netBeforeOverall))
+                  }
+                  onValueChange={setOverallInput}
+                  onTypeChange={switchOverallType}
+                  ariaLabel="Overall discount"
+                  className="w-32"
+                />
+              </div>
+              {totals.overall > 0 && (
+                <SumRow
+                  label={`Less: overall discount${overallType === "percent" ? ` (${overallValue}%)` : ""}`}
+                  value={-totals.overall}
+                />
+              )}
               <SumRow label="Taxable value" value={totals.taxable} />
               {supplyType === "inter" ? (
                 <SumRow label="IGST" value={gst.igst} />
