@@ -13,6 +13,7 @@ import type {
   Product,
 } from "@/types/database";
 import { A5InvoiceSheets } from "@/components/invoices/A5InvoiceSheets";
+import { returnSettlements } from "@/lib/returns";
 
 export interface ShopDetails {
   name: string;
@@ -98,6 +99,18 @@ export function A4InvoicePrint({
       // Storage blocked: the choice just isn't remembered
     }
   };
+
+  // Sales returns (credit notes) against this invoice
+  const [returnInfo, setReturnInfo] = useState<{ settled: number; total: number; numbers: string[] } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    returnSettlements("sales", [invoice.id]).then((r) => {
+      if (!cancelled) setReturnInfo(r[invoice.id] ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [invoice.id]);
 
   const [shopDetails, setShopDetails] = useState<ShopDetails>(
     initialShopDetails || DEFAULT_SHOP_DETAILS
@@ -230,7 +243,8 @@ export function A4InvoicePrint({
   const isCancelled = status === "cancelled";
   const isDraft = status === "draft";
 
-  const paidAmt = Number(invoice.amount_paid || 0);
+  // money actually paid (a return that settled the bill is shown separately)
+  const paidAmt = Math.round((Number(invoice.amount_paid || 0) - (returnInfo?.settled ?? 0)) * 100) / 100;
   const totalAmt = Number(invoice.total_amount || 0);
 
   const balanceAmt = isCancelled
@@ -346,6 +360,7 @@ export function A4InvoicePrint({
                 pages={pages}
                 itemsPerPage={ITEMS_PER_PAGE}
                 lineDiscount={lineDiscount}
+                returnInfo={returnInfo ?? undefined}
               />
             </div>
           ) : (
@@ -693,6 +708,17 @@ export function A4InvoicePrint({
                                 {formatCurrency(totalAmt)}
                               </td>
                             </tr>
+
+                            {returnInfo && returnInfo.total > 0 && (
+                              <tr className="text-rose-700">
+                                <td className="font-semibold">
+                                  Returned ({returnInfo.numbers.join(", ")}):
+                                </td>
+                                <td className="text-right font-bold">
+                                  {formatCurrency(returnInfo.total)}
+                                </td>
+                              </tr>
+                            )}
 
                             <tr className="text-emerald-700">
                               <td className="font-semibold">

@@ -288,6 +288,12 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
     { label: "Credit sales (unpaid at end of day)", value: rupees(sales.creditSales) },
     { label: `Cancelled invoices (${sales.cancelled.length})`, value: rupees(sales.cancelledAmount) },
     { label: "Refunds paid to customers", value: rupees(sales.refundTotal) },
+    ...(sales.returns.length
+      ? [
+          { label: `Sales returns (${sales.returns.length} credit note${sales.returns.length === 1 ? "" : "s"})`, value: rupees(-sales.returnsTotal) },
+          { label: "Net sales after returns", value: rupees(sales.netSales), total: true },
+        ]
+      : []),
   ]);
   w.note(
     "Draft and cancelled invoices are not counted as sales. Cash, UPI and bank sales are payments made on this day " +
@@ -330,6 +336,14 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
       body: sales.cancelled.map((c) => [c.invoiceNumber, c.customer, c.issueDate, right(rupees(c.total))]),
     });
   }
+  if (sales.returns.length) {
+    w.subheading("Sales returns (credit notes)");
+    w.table({
+      head: [["Note", "Customer", "Invoice", right("GST"), right("Total"), right("Off due"), right("Refunded")]],
+      body: sales.returns.map((r) => [r.number, r.party, r.against, right(rupees(r.tax)), right(rupees(r.total)), right(rupees(r.applied)), right(rupees(r.refund))]),
+      styles: { fontSize: 7.8 },
+    });
+  }
   if (sales.refundTotal) {
     w.subheading("Refunds paid to customers");
     w.keyValues(modeRows(sales.refunds, sales.refundTotal, "Refunds"));
@@ -369,6 +383,9 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
     ...(purchases.refundTotal
       ? [{ label: "Refunds received from suppliers", value: rupees(purchases.refundTotal) }]
       : []),
+    ...(purchases.returns.length
+      ? [{ label: `Purchase returns (${purchases.returns.length} debit note${purchases.returns.length === 1 ? "" : "s"}, GST ${rupees(purchases.returnsTax)})`, value: rupees(-purchases.returnsTotal) }]
+      : []),
     { label: "Outstanding supplier balances (end of day)", value: rupees(purchases.outstandingTotal), total: true },
     ...(purchases.advancesTotal
       ? [{ label: "Advances paid to suppliers (end of day)", value: rupees(purchases.advancesTotal) }]
@@ -390,6 +407,14 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
       styles: { fontSize: 7.8 },
     });
     w.note("Paid and Due now are as at the time this report was generated, including later payments.");
+  }
+  if (purchases.returns.length) {
+    w.subheading("Purchase returns (debit notes)");
+    w.table({
+      head: [["Note", "Supplier", "Invoice", right("GST"), right("Total"), right("Off owed"), right("Refunded")]],
+      body: purchases.returns.map((r) => [r.number, r.party, r.against, right(rupees(r.tax)), right(rupees(r.total)), right(rupees(r.applied)), right(rupees(r.refund))]),
+      styles: { fontSize: 7.8 },
+    });
   }
   if (purchases.outstanding.length || purchases.advances.length) {
     w.subheading("Supplier balances at end of day");
@@ -627,7 +652,9 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
       { label: "Credit sales (unpaid)", value: rupees(sales.creditSales) },
       { label: "Customer payments received", value: rupees(collections.total) },
       { label: "Refunds paid to customers", value: rupees(sales.refundTotal) },
+      ...(sales.returnsTotal ? [{ label: "Sales returns", value: rupees(sales.returnsTotal) }] : []),
       { label: "Purchases entered", value: rupees(purchases.amount) },
+      ...(purchases.returnsTotal ? [{ label: "Purchase returns", value: rupees(purchases.returnsTotal) }] : []),
       { label: "Paid to suppliers", value: rupees(purchases.paidTotal) },
       { label: "Expenses", value: rupees(expenses.total) },
       { label: "Salary payments", value: rupees(expenses.salaryTotal) },

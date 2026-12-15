@@ -98,6 +98,21 @@ export interface ReportShop {
   gstin: string;
 }
 
+/** A sales return (credit note) or purchase return (debit note). */
+export interface ReportReturn {
+  id: string;
+  return_number: string;
+  /** invoice (sales) or supplier bill (purchase) */
+  doc_id: string;
+  /** customer (sales) or supplier (purchase) */
+  party_id: string | null;
+  return_date: string;
+  total_amount: number;
+  tax_amount: number;
+  applied_to_due: number;
+  refund_amount: number;
+}
+
 export interface DailyReportSource {
   shop: ReportShop;
   accounts: FinanceAccount[];
@@ -115,6 +130,9 @@ export interface DailyReportSource {
   supplierPayments: ReportSupplierPayment[];
   supplierRefunds: ReportSupplierRefund[];
   stockMovements: ReportStockMovement[];
+  /** Returns up to the report date (empty before the returns migration) */
+  salesReturns?: ReportReturn[];
+  purchaseReturns?: ReportReturn[];
   /** Customer payment id → share of it that is GST */
   gstShare: Map<string, number>;
   /** Supplier payment id → share of it that is GST */
@@ -178,6 +196,18 @@ export interface AccountReconciliation {
   closing: number;
 }
 
+export interface ReturnLine {
+  number: string;
+  party: string;
+  /** invoice / supplier invoice number it is against */
+  against: string;
+  total: number;
+  tax: number;
+  /** part that reduced what was owed */
+  applied: number;
+  refund: number;
+}
+
 export interface PurchaseLine {
   supplier: string;
   billNumber: string;
@@ -229,6 +259,12 @@ export interface DailyReport {
     /** Money paid back to customers on the day, by mode */
     refunds: ModeAmounts;
     refundTotal: number;
+    /** Sales returns (credit notes) dated on the day */
+    returns: ReturnLine[];
+    returnsTotal: number;
+    returnsTax: number;
+    /** Total sales less the day's sales returns */
+    netSales: number;
   };
   collections: {
     /** All customer payments received on the day, by mode */
@@ -260,6 +296,10 @@ export interface DailyReport {
     /** Suppliers paid in advance (they owe the shop goods or money) */
     advances: BalanceLine[];
     advancesTotal: number;
+    /** Purchase returns (debit notes) dated on the day */
+    returns: ReturnLine[];
+    returnsTotal: number;
+    returnsTax: number;
   };
   expenses: {
     lines: MoneyLine[];
@@ -486,6 +526,12 @@ export function buildDailyReport(
     if (!r.invoice_id || r.refund_date > date) continue;
     paidByInvoice.set(r.invoice_id, (paidByInvoice.get(r.invoice_id) ?? 0) - r.amount);
   }
+  // A sales return settles its whole value against the bill (any part above
+  // the due was refunded, and that refund is added back just above)
+  for (const r of src.salesReturns ?? []) {
+    if (r.return_date > date) continue;
+    paidByInvoice.set(r.doc_id, (paidByInvoice.get(r.doc_id) ?? 0) + r.total_amount);
+  }
   const dueByCustomer = new Map<string, number>();
   for (const inv of src.invoices) {
     if (!isSale(inv) || inv.issue_date > date) continue;
@@ -524,6 +570,7 @@ export function buildDailyReport(
   for (const b of liveBills) if (b.bill_date <= date) addTo(b.supplier_id, b.amount);
   for (const p of src.supplierPayments) if (p.payment_date <= date) addTo(p.supplier_id, -p.amount);
   for (const r of src.supplierRefunds) if (r.refund_date <= date) addTo(r.supplier_id, r.amount);
+  for (const r of src.purchaseReturns ?? []) if (r.return_date <= date && r.party_id) addTo(r.party_id, -r.total_amount);
   const supplierOutstanding: BalanceLine[] = [];
   const supplierAdvances: BalanceLine[] = [];
   for (const [id, raw] of supplierBalance) {
@@ -621,6 +668,22 @@ export function buildDailyReport(
   );
   const linesWithoutCost = dayItems.filter((it) => !it.product_id || !Number(it.product?.cost_price)).length;
 
+  const invoiceNumber = new Map(src.invoices.map((i) => [i.id, i.invoice_number]));
+  const billNumber = new Map(src.bills.map((b) => [b.id, b.bill_number ?? "(no number)"]));
+  const toReturnLine = (r: ReportReturn, party: Map<string, string>, against: Map<string, string>): ReturnLine => ({
+    number: r.return_number,
+    party: (r.party_id && party.get(r.party_id)) || "",
+    against: against.get(r.doc_id) ?? "",
+    total: r.total_amount,
+    tax: r.tax_amount,
+    applied: r.applied_to_due,
+    refund: r.refund_amount,
+  });
+  const daySalesReturns = (src.salesReturns ?? []).filter((r) => r.return_date === date)
+    .map((r) => toReturnLine(r, customerName, invoiceNumber));
+  const dayPurchaseReturns = (src.purchaseReturns ?? []).filter((r) => r.return_date === date)
+    .map((r) => toReturnLine(r, supplierName, billNumber));
+
   const totalSales = sum(daySales.map((i) => i.total_amount));
   const discounts = sum(daySales.map((i) => i.discount_amount));
   const gst = sum(daySales.map((i) => i.tax_amount));
@@ -642,6 +705,10 @@ export function buildDailyReport(
       cancelledAmount: sum(cancelled.map((c) => c.total)),
       refunds,
       refundTotal: sum(customerRefundRows.map((r) => r.amount)),
+      returns: daySalesReturns,
+      returnsTotal: sum(daySalesReturns.map((r) => r.total)),
+      returnsTax: sum(daySalesReturns.map((r) => r.tax)),
+      netSales: round2(totalSales - sum(daySalesReturns.map((r) => r.total))),
     },
     collections: {
       received,
@@ -662,6 +729,9 @@ export function buildDailyReport(
       paidTotal: sum(supplierPaymentRows.map((r) => r.amount)),
       refunds: byModeOf(supplierRefundRows),
       refundTotal: sum(supplierRefundRows.map((r) => r.amount)),
+      returns: dayPurchaseReturns,
+      returnsTotal: sum(dayPurchaseReturns.map((r) => r.total)),
+      returnsTax: sum(dayPurchaseReturns.map((r) => r.tax)),
       outstanding: supplierOutstanding,
       outstandingTotal: sum(supplierOutstanding.map((s) => s.amount)),
       advances: supplierAdvances,
@@ -775,6 +845,23 @@ export async function loadDailyReportSource(date: string, timeZone = APP_TIME_ZO
     ),
   ]);
 
+  // Returns up to the day (the tables exist once the returns migration is run)
+  type RawReturn = { id: string; return_number: string; invoice_id?: string; bill_id?: string; customer_id?: string | null; supplier_id?: string; return_date: string; total_amount: number; tax_amount: number; applied_to_due: number; refund_amount: number };
+  const [salesReturnRows, purchaseReturnRows] = await Promise.all([
+    loadAll<RawReturn>("sales_returns", "return_date", true, (q) =>
+      q.select("id, return_number, invoice_id, customer_id, return_date, total_amount, tax_amount, applied_to_due, refund_amount").lte("return_date", date)
+    ).catch(() => [] as RawReturn[]),
+    loadAll<RawReturn>("purchase_returns", "return_date", true, (q) =>
+      q.select("id, return_number, bill_id, supplier_id, return_date, total_amount, tax_amount, applied_to_due, refund_amount").lte("return_date", date)
+    ).catch(() => [] as RawReturn[]),
+  ]);
+  const toReturn = (r: RawReturn): ReportReturn => ({
+    id: r.id, return_number: r.return_number, doc_id: (r.invoice_id ?? r.bill_id) as string,
+    party_id: (r.customer_id ?? r.supplier_id) ?? null, return_date: r.return_date,
+    total_amount: num(r.total_amount), tax_amount: num(r.tax_amount),
+    applied_to_due: num(r.applied_to_due), refund_amount: num(r.refund_amount),
+  });
+
   const setting = (k: string) => {
     const v = settings.find((s) => s.key === k)?.value;
     return typeof v === "string" ? v.trim() : "";
@@ -841,6 +928,8 @@ export async function loadDailyReportSource(date: string, timeZone = APP_TIME_ZO
     })),
     supplierPayments: supplierPayments.map((p) => ({ ...p, amount: num(p.amount) })),
     supplierRefunds: supplierRefunds.map((r) => ({ ...r, amount: num(r.amount) })),
+    salesReturns: salesReturnRows.map(toReturn),
+    purchaseReturns: purchaseReturnRows.map(toReturn),
     stockMovements: stockMovements.map((m) => ({
       ...m,
       quantity: num(m.quantity),

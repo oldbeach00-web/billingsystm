@@ -82,6 +82,9 @@ NEXT_PUBLIC_APP_TIMEZONE=Asia/Kolkata
    Then `20261217000000_invoice_editing.sql`: "Edit" on saved customer bills
    and purchase invoices (add a forgotten item, change or remove lines), with
    stock moved only by the difference, payments kept and an edit history.
+   Then `20261218000000_returns.sql`: Sales Returns (credit notes) and
+   Purchase Returns (debit notes) against invoices, with stock, GST and
+   refunds handled automatically.
 7. In Settings, enter your shop name and address.
 8. Authentication → Providers → Email: turn **off** "Allow new users to sign up".
 

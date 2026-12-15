@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { db, fetchAllRows } from "@/lib/db";
+import { returnSettlements } from "@/lib/returns";
 import type { Invoice, Customer } from "@/types/database";
 import {
   CreditCard,
@@ -86,8 +87,12 @@ export default function DueManagementPage() {
           : inv.customer,
       })) || [];
 
+    // Part of each bill settled by sales returns (shown apart from money paid)
+    const settled = await returnSettlements("sales", mapped.map((i) => i.id));
+    const withReturns = mapped.map((i) => ({ ...i, return_settled: settled[i.id]?.settled ?? 0 }));
+
     return {
-      invoices: mapped as DueInvoice[],
+      invoices: withReturns as unknown as DueInvoice[],
       customers: custData || [],
       error: null,
     };
@@ -381,7 +386,8 @@ export default function DueManagementPage() {
               {filtered.map((inv) => {
                 const status = inv.status || "due";
                 const totalAmt = Number(inv.total_amount || 0);
-                const paidAmt = Number(inv.amount_paid || 0);
+                // money actually paid (a return that settled part of the bill is not a payment)
+                const paidAmt = round2(Number(inv.amount_paid || 0) - Number((inv as { return_settled?: number }).return_settled || 0));
 
                 const balanceAmt = Number(
                   inv.amount_due ?? Math.max(0, totalAmt - paidAmt)

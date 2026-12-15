@@ -11,6 +11,8 @@ interface A5InvoiceSheetsProps {
   pages: PrintItem[][];
   itemsPerPage: number;
   lineDiscount: (item: PrintItem) => number;
+  /** Sales returns against this invoice: part that settled the bill, total, note numbers */
+  returnInfo?: { settled: number; total: number; numbers: string[] };
 }
 
 // Plain amounts like the shop's printed estimates ("425.00"), no ₹ sign, so
@@ -74,13 +76,15 @@ export function A5InvoiceSheets({
   pages,
   itemsPerPage,
   lineDiscount,
+  returnInfo,
 }: A5InvoiceSheetsProps) {
   const status = invoice.status || "due";
   const isDraft = status === "draft";
   const isCancelled = status === "cancelled";
 
   const totalAmt = Number(invoice.total_amount || 0);
-  const paidAmt = Number(invoice.amount_paid || 0);
+  // money actually paid (a return that settled the bill is shown separately)
+  const paidAmt = Math.round((Number(invoice.amount_paid || 0) - (returnInfo?.settled ?? 0)) * 100) / 100;
   const balanceAmt = isCancelled
     ? 0
     : Number(invoice.amount_due ?? Math.max(0, totalAmt - paidAmt));
@@ -238,6 +242,12 @@ export function A5InvoiceSheets({
                         <td>Bill Amount :</td>
                         <td>{amt(totalAmt)}</td>
                       </tr>
+                      {returnInfo && returnInfo.total > 0 && (
+                        <tr>
+                          <td>Returned ({returnInfo.numbers.join(", ")}) :</td>
+                          <td>{amt(returnInfo.total)}</td>
+                        </tr>
+                      )}
                       {(paidAmt > 0 || balanceAmt > 0) && (
                         <tr>
                           <td>Paid : {amt(paidAmt)}</td>

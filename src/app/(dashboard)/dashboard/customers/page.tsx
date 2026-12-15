@@ -39,6 +39,26 @@ interface CustomerWithTotals extends Customer {
   total_balance: number;
 }
 
+/** Sales returns per customer: total returned and the part that settled bills. */
+async function customerReturnsBy(customerIds: string[]): Promise<Record<string, { total: number; settled: number }>> {
+  const out: Record<string, { total: number; settled: number }> = {};
+  if (customerIds.length === 0) return out;
+  const { data, error } = await db.from("sales_returns").select("customer_id, total_amount, applied_to_due").in("customer_id", customerIds);
+  if (error) return out; // returns not set up yet
+  for (const r of (data ?? []) as { customer_id: string; total_amount: number; applied_to_due: number }[]) {
+    const e = out[r.customer_id] ?? { total: 0, settled: 0 };
+    e.total = Math.round((e.total + Number(r.total_amount)) * 100) / 100;
+    e.settled = Math.round((e.settled + Number(r.applied_to_due)) * 100) / 100;
+    out[r.customer_id] = e;
+  }
+  return out;
+}
+
+async function customerReturns(customerIds: string[]): Promise<{ total: number; settled: number }> {
+  const by = await customerReturnsBy(customerIds);
+  return Object.values(by).reduce((a, b) => ({ total: a.total + b.total, settled: a.settled + b.settled }), { total: 0, settled: 0 });
+}
+
 export default function CustomersPage() {
   
   const [customers, setCustomers] = useState<CustomerWithTotals[]>([]);
@@ -80,11 +100,13 @@ export default function CustomersPage() {
           .order("id")
       );
       if (invErr) throw new Error(invErr.message);
+      const ret = await customerReturns(ids);
 
       setWalkIn({
         bills: data.length,
-        total: data.reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0),
-        paid: data.reduce((sum, inv) => sum + Number(inv.amount_paid || 0), 0),
+        // sales less returns; paid = money actually paid (returns that settled bills are not payments)
+        total: data.reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0) - ret.total,
+        paid: data.reduce((sum, inv) => sum + Number(inv.amount_paid || 0), 0) - ret.settled,
         due: data.reduce((sum, inv) => sum + Number(inv.amount_due || 0), 0),
       });
     } catch {
@@ -155,13 +177,16 @@ export default function CustomersPage() {
       if (invErr) throw new Error(invErr.message);
 
       const invs = (invData as Invoice[]) || [];
+      const returnsBy = await customerReturnsBy(customerIds);
 
       // Calculate totals per customer
       const mapped: CustomerWithTotals[] = customersList.map((c) => {
         const custInvs = invs.filter((inv) => inv.customer_id === c.id);
         const customer_type = custInvs.some((inv) => inv.customer_type === "retail") ? "retail" : "regular";
-        const total_purchases = custInvs.reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0);
-        const total_paid = custInvs.reduce((sum, inv) => sum + Number(inv.amount_paid || 0), 0);
+        // purchases less returns; paid = money actually paid (a return that settled a bill is not a payment)
+        const ret = returnsBy[c.id] ?? { total: 0, settled: 0 };
+        const total_purchases = custInvs.reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0) - ret.total;
+        const total_paid = custInvs.reduce((sum, inv) => sum + Number(inv.amount_paid || 0), 0) - ret.settled;
         const total_balance = custInvs.reduce((sum, inv) => sum + Number(inv.amount_due ?? Math.max(0, (inv.total_amount || 0) - (inv.amount_paid || 0))), 0);
 
         return {

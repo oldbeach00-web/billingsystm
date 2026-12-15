@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Ban,
   Pencil,
+  Undo2,
 } from "lucide-react";
 import { CorrectPricesModal } from "@/components/finance/CorrectPricesModal";
 import Link from "next/link";
@@ -83,6 +84,10 @@ export default function InvoicesPage() {
 
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [correcting, setCorrecting] = useState<{ id: string; label: string } | null>(null);
+  // Sales returns (credit notes) per invoice on this page: invoice id → total returned
+  const [returnedBy, setReturnedBy] = useState<Record<string, number>>({});
+  // Part of those returns that settled the bill (not money the customer paid)
+  const [returnSettled, setReturnSettled] = useState<Record<string, number>>({});
 
   const [selectedInvoice, setSelectedInvoice] =
     useState<InvoiceWithDetails | null>(null);
@@ -204,6 +209,20 @@ export default function InvoicesPage() {
       }));
 
       setInvoices(mapped);
+
+      // Returns against these invoices (ignored if the returns table is not there yet)
+      const ids = mapped.map((i) => i.id);
+      const returned: Record<string, number> = {};
+      const settled: Record<string, number> = {};
+      if (ids.length > 0) {
+        const { data: rets } = await db.from("sales_returns").select("invoice_id, total_amount, applied_to_due").in("invoice_id", ids);
+        for (const r of (rets ?? []) as { invoice_id: string; total_amount: number; applied_to_due: number }[]) {
+          returned[r.invoice_id] = Math.round(((returned[r.invoice_id] ?? 0) + Number(r.total_amount)) * 100) / 100;
+          settled[r.invoice_id] = Math.round(((settled[r.invoice_id] ?? 0) + Number(r.applied_to_due)) * 100) / 100;
+        }
+      }
+      setReturnedBy(returned);
+      setReturnSettled(settled);
     } catch (err: unknown) {
       setError(
         err instanceof Error
@@ -543,7 +562,8 @@ export default function InvoicesPage() {
                 {invoices.map((inv) => {
                   const status = inv.status || "due";
                   const totalAmt = Number(inv.total_amount || 0);
-                  const paidAmt = Number(inv.amount_paid || 0);
+                  // money actually received (a return that settled the bill is not a payment)
+                  const paidAmt = Math.round((Number(inv.amount_paid || 0) - (returnSettled[inv.id] ?? 0)) * 100) / 100;
                   const balanceAmt =
                     status === "cancelled"
                       ? 0
@@ -558,6 +578,11 @@ export default function InvoicesPage() {
                     >
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-indigo-600 dark:text-indigo-400">
                         {inv.invoice_number}
+                        {returnedBy[inv.id] > 0 && (
+                          <span className="block text-xs font-normal text-rose-700 dark:text-rose-400" title="Sales returns (credit notes) against this invoice">
+                            Returned {formatCurrency(returnedBy[inv.id])}
+                          </span>
+                        )}
                         {(inv as { price_corrected_at?: string | null }).price_corrected_at && (
                           <span className="block text-xs font-normal text-amber-700 dark:text-amber-400" title="Prices on this invoice were corrected; see Change History">
                             Corrected
@@ -634,6 +659,17 @@ export default function InvoicesPage() {
 
                         {status !== "cancelled" && status !== "draft" && (
                           <Link
+                            href={`/dashboard/invoices/${inv.id}/return`}
+                            className="ml-2 inline-flex items-center gap-1 px-3 py-1.5 bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 rounded-lg transition-colors text-xs font-semibold"
+                            title="Record goods returned by the customer (credit note)"
+                          >
+                            <Undo2 className="w-3.5 h-3.5" />
+                            Return
+                          </Link>
+                        )}
+
+                        {status !== "cancelled" && status !== "draft" && !returnedBy[inv.id] && (
+                          <Link
                             href={`/dashboard/invoices/${inv.id}/edit`}
                             className="ml-2 inline-flex items-center gap-1 px-3 py-1.5 bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-900/50 rounded-lg transition-colors text-xs font-semibold"
                             title="Add, change or remove items"
@@ -643,7 +679,7 @@ export default function InvoicesPage() {
                           </Link>
                         )}
 
-                        {status !== "cancelled" && status !== "draft" && (
+                        {status !== "cancelled" && status !== "draft" && !returnedBy[inv.id] && (
                           <button
                             onClick={() => setCorrecting({ id: inv.id, label: `Invoice ${inv.invoice_number} · ${inv.customer?.name || WALK_IN_NAME} · ${formatDate(inv.issue_date)}` })}
                             className="ml-2 inline-flex items-center gap-1 px-3 py-1.5 bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/50 rounded-lg transition-colors text-xs font-semibold"
@@ -654,7 +690,7 @@ export default function InvoicesPage() {
                           </button>
                         )}
 
-                        {status !== "cancelled" && (
+                        {status !== "cancelled" && !returnedBy[inv.id] && (
                           <button
                             onClick={() => handleCancelInvoice(inv)}
                             disabled={cancellingId === inv.id}
