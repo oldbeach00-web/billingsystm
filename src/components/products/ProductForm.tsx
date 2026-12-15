@@ -10,6 +10,33 @@ import Link from "next/link";
 import { isValidGstRate } from "@/lib/billing";
 import { GstRateInput } from "@/components/GstRateInput";
 
+/** Common units offered as suggestions; any other unit can be typed. */
+const UNIT_OPTIONS: { value: string; label: string }[] = [
+  { value: "pcs", label: "Pieces (pcs)" },
+  { value: "kg", label: "Kilograms (kg)" },
+  { value: "g", label: "Grams (g)" },
+  { value: "l", label: "Liters (l)" },
+  { value: "ml", label: "Milliliters (ml)" },
+  { value: "m", label: "Meters (m)" },
+  { value: "box", label: "Box" },
+  { value: "bag", label: "Bag" },
+  { value: "packet", label: "Packet" },
+];
+
+/**
+ * Tidy a typed unit: trim and collapse spaces; a known unit typed by its code
+ * or full name in any case ("KG", "Kilograms", "Pieces (pcs)") becomes its code.
+ */
+function normalizeUnit(raw: string): string {
+  const text = raw.replace(/\s+/g, " ").trim();
+  const key = text.toLowerCase();
+  const known = UNIT_OPTIONS.find((u) => {
+    const label = u.label.toLowerCase();
+    return key === u.value || key === label || key === label.replace(/\s*\(.*\)$/, "");
+  });
+  return known ? known.value : text;
+}
+
 interface ProductFormProps {
   initialData?: Product;
 }
@@ -18,6 +45,7 @@ export function ProductForm({ initialData }: ProductFormProps) {
   const router = useRouter();
   
   const [categories, setCategories] = useState<Category[]>([]);
+  const [usedUnits, setUsedUnits] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,9 +69,21 @@ export function ProductForm({ initialData }: ProductFormProps) {
 
   const gstApplicable = formData.gst_applicable === "yes";
 
+  const unitSuggestions = [
+    ...UNIT_OPTIONS,
+    ...Array.from(new Set(usedUnits))
+      .filter((u) => !UNIT_OPTIONS.some((o) => o.value.toLowerCase() === u.toLowerCase()))
+      .sort((a, b) => a.localeCompare(b))
+      .map((u) => ({ value: u, label: u })),
+  ];
+
   useEffect(() => {
     db.from("categories").select("*").order("name").then(({ data }: { data: Category[] | null; error: { message: string } | null }) => {
       if (data) setCategories(data);
+    });
+    // Units already used on other products are suggested too
+    db.from("products").select("unit_of_measure").then(({ data }: { data: Array<{ unit_of_measure: string | null }> | null }) => {
+      if (data) setUsedUnits(data.map((r) => (r.unit_of_measure || "").trim()).filter(Boolean));
     });
     }, []);
 
@@ -94,7 +134,7 @@ export function ProductForm({ initialData }: ProductFormProps) {
       category_id: formData.category_id || null,
       unit_price: parseFloat(formData.unit_price) || 0,
       cost_price: parseFloat(formData.cost_price) || 0,
-      unit_of_measure: formData.unit_of_measure,
+      unit_of_measure: normalizeUnit(formData.unit_of_measure),
       min_stock_level: Math.max(0, parseFloat(formData.min_stock_level) || 0),
       // GST extra: the selling price excludes GST. "No" always means 0%.
       gst_applicable: gstApplicable,
@@ -102,6 +142,12 @@ export function ProductForm({ initialData }: ProductFormProps) {
       // HSN (goods) / SAC (services) code, copied onto each bill line
       hsn_sac: formData.hsn_sac.replace(/\s+/g, "") || null,
     };
+
+    if (!payload.unit_of_measure || payload.unit_of_measure.length > 20) {
+      setError("Unit of measure is required (up to 20 characters).");
+      setIsSaving(false);
+      return;
+    }
 
     if (payload.hsn_sac && !/^\d{4,8}$/.test(payload.hsn_sac)) {
       setError("HSN / SAC code must be 4 to 8 digits.");
@@ -258,22 +304,30 @@ export function ProductForm({ initialData }: ProductFormProps) {
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                   Unit of Measure
                 </label>
-                <select
+                <input
+                  type="text"
                   name="unit_of_measure"
+                  list="unit-of-measure-options"
+                  autoComplete="off"
+                  maxLength={20}
+                  required
                   value={formData.unit_of_measure}
                   onChange={handleChange}
+                  onBlur={() =>
+                    setFormData((prev) => ({ ...prev, unit_of_measure: normalizeUnit(prev.unit_of_measure) }))
+                  }
+                  placeholder="Type or pick, e.g. pcs, kg, dozen"
+                  title="Type any unit (up to 20 characters) or pick one from the list"
                   className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="pcs">Pieces (pcs)</option>
-                  <option value="kg">Kilograms (kg)</option>
-                  <option value="g">Grams (g)</option>
-                  <option value="l">Liters (l)</option>
-                  <option value="ml">Milliliters (ml)</option>
-                  <option value="m">Meters (m)</option>
-                  <option value="box">Box</option>
-                  <option value="bag">Bag</option>
-                  <option value="packet">Packet</option>
-                </select>
+                />
+                <datalist id="unit-of-measure-options">
+                  {unitSuggestions.map((u) => (
+                    <option key={u.value} value={u.value}>{u.label}</option>
+                  ))}
+                </datalist>
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Type any unit, or pick one from the list.
+                </p>
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
