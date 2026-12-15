@@ -270,6 +270,10 @@ function EditorForm({
   const [billDate, setBillDate] = useState(doc.date);
   const [supply, setSupply] = useState<SupplyType>(doc.supply);
   const [search, setSearch] = useState("");
+  // (+) under the last line: an inline product search that adds one line
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickSearch, setQuickSearch] = useState("");
+  const [quickActive, setQuickActive] = useState(0);
   const [note, setNote] = useState("");
   const [refundMode, setRefundMode] = useState<PaymentMode>("cash");
   const [refundAccount, setRefundAccount] = useState(() => initialAccountId(accounts, "cash"));
@@ -331,6 +335,11 @@ function EditorForm({
     if (q.length < 2) return [];
     return products.filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)).slice(0, 8);
   }, [search, products]);
+  const quickMatches = useMemo(() => {
+    const q = quickSearch.trim().toLowerCase();
+    if (!q) return [];
+    return products.filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)).slice(0, 8);
+  }, [quickSearch, products]);
 
   const setLine = (key: string, patch: Partial<EditLine>) =>
     setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
@@ -366,6 +375,15 @@ function EditorForm({
       },
     ]);
     setSearch("");
+  };
+  const closeQuickAdd = () => {
+    setQuickOpen(false);
+    setQuickSearch("");
+    setQuickActive(0);
+  };
+  const quickAdd = (p: ProductLite) => {
+    addProduct(p);
+    closeQuickAdd();
   };
   const addCustom = () =>
     setLines((ls) => [
@@ -615,6 +633,79 @@ function EditorForm({
                   })}
                 </tbody>
               </table>
+            </div>
+
+            <div className="flex justify-end items-start gap-2" data-quick-add>
+              {quickOpen && (
+                <div className="relative w-full sm:w-96">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    autoFocus
+                    value={quickSearch}
+                    onChange={(e) => {
+                      setQuickSearch(e.target.value);
+                      setQuickActive(0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        closeQuickAdd();
+                      } else if (e.key === "ArrowDown" && quickMatches.length) {
+                        e.preventDefault();
+                        setQuickActive((i) => (i + 1) % quickMatches.length);
+                      } else if (e.key === "ArrowUp" && quickMatches.length) {
+                        e.preventDefault();
+                        setQuickActive((i) => (i - 1 + quickMatches.length) % quickMatches.length);
+                      } else if (e.key === "Enter") {
+                        // Enter adds the highlighted product instead of submitting the form
+                        e.preventDefault();
+                        const pick = quickMatches[quickActive];
+                        if (pick) quickAdd(pick);
+                      }
+                    }}
+                    placeholder="Type a product name to add…"
+                    className={cn(inputClass, "pl-9")}
+                    aria-label="Type to search a product to add"
+                  />
+                  {quickSearch.trim() !== "" && (
+                    <div role="listbox" className="absolute right-0 z-20 mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg max-h-72 overflow-y-auto">
+                      {quickMatches.length === 0 ? (
+                        <p className="px-3 py-2 text-sm text-gray-500">No product matches “{quickSearch.trim()}”.</p>
+                      ) : (
+                        quickMatches.map((p, i) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            role="option"
+                            aria-selected={i === quickActive}
+                            onMouseEnter={() => setQuickActive(i)}
+                            onClick={() => quickAdd(p)}
+                            className={cn("w-full text-left px-3 py-2 text-sm flex justify-between gap-3", i === quickActive ? "bg-indigo-50 dark:bg-gray-700" : "hover:bg-gray-50 dark:hover:bg-gray-700")}
+                          >
+                            <span>{p.name} <span className="text-xs text-gray-500">{p.sku}</span></span>
+                            <span className="text-xs text-gray-500 whitespace-nowrap">Stock {Number(p.stock_quantity)} {p.unit_of_measure}</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => (quickOpen ? closeQuickAdd() : setQuickOpen(true))}
+                className={cn(
+                  "shrink-0 inline-flex items-center justify-center w-10 h-10 rounded-full border transition-colors",
+                  quickOpen
+                    ? "border-gray-300 text-gray-600 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+                    : "border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-700"
+                )}
+                title={quickOpen ? "Close product search" : "Add a product line"}
+                aria-label={quickOpen ? "Close product search" : "Add a product line"}
+                aria-expanded={quickOpen}
+              >
+                <Plus className={cn("w-5 h-5 transition-transform", quickOpen && "rotate-45")} />
+              </button>
             </div>
           </div>
 
