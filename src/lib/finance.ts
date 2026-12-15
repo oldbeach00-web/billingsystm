@@ -190,6 +190,21 @@ export interface Investment {
   updated_at: string;
 }
 
+/**
+ * Available Investment Balance (view investment_summary): worked out from
+ * the money ledger on every read, so nothing is ever deducted twice.
+ * total_spent = supplier payments + expenses + salaries actually paid.
+ */
+export interface InvestmentSummary {
+  total_investment: number;
+  supplier_payments: number;
+  expenses: number;
+  salaries: number;
+  total_spent: number;
+  refunds_received: number;
+  available_balance: number;
+}
+
 export interface AccountTransfer {
   id: string;
   transfer_date: string;

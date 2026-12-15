@@ -14,11 +14,15 @@
 --     statements. The rest of the view is exactly as before.
 --   • Investments are NOT income: the app leaves them out of Profit & Loss
 --     and sales figures.
+--   • New read-only view public.investment_summary: Total Investment, Total
+--     Amount Spent (supplier payments + expenses + salaries actually paid),
+--     refunds received from suppliers and the Available Investment Balance.
+--     Calculated on every read; nothing is stored or deducted.
 --
 -- Changes no existing data.
 -- Rollback (only once no investment rows are needed):
 --   re-run the money_ledger view from 20261213000000_price_corrections.sql,
---   then: drop table public.investments;
+--   then: drop view public.investment_summary; drop table public.investments;
 --   and restore price_change_log_entity_type_check without 'investment'.
 -- ════════════════════════════════════════════════════════════════════════════
 
@@ -206,5 +210,40 @@ with (security_invoker = true) as
 
 revoke all on public.money_ledger from anon;
 grant select on public.money_ledger to authenticated;
+
+-- ─── Available Investment Balance ─────────────────────────────────────────
+-- One row, worked out from the money ledger every time it is read (nothing
+-- is stored, so a payment can never be deducted twice):
+--   spent     = supplier payments (purchase invoices, bills, advances,
+--               partial payments) + expenses + salaries actually paid
+--   refunds   = money suppliers paid back
+--   available = total investment − spent + refunds
+-- Not counted: unpaid bills, customer payments and refunds, other income,
+-- transfers between your own accounts. Investor records never change.
+
+create or replace view public.investment_summary
+with (security_invoker = true) as
+  select
+    i.total_investment,
+    l.supplier_payments,
+    l.expenses,
+    l.salaries,
+    l.supplier_payments + l.expenses + l.salaries as total_spent,
+    l.refunds_received,
+    i.total_investment - (l.supplier_payments + l.expenses + l.salaries) + l.refunds_received as available_balance
+  from (
+    select coalesce(sum(amount), 0)::numeric(14,2) as total_investment from public.investments
+  ) i
+  cross join (
+    select
+      coalesce(sum(amount) filter (where source = 'supplier_payment'), 0)::numeric(14,2) as supplier_payments,
+      coalesce(sum(amount) filter (where source = 'expense'), 0)::numeric(14,2) as expenses,
+      coalesce(sum(amount) filter (where source = 'salary'), 0)::numeric(14,2) as salaries,
+      coalesce(sum(amount) filter (where source = 'supplier_refund'), 0)::numeric(14,2) as refunds_received
+    from public.money_ledger
+  ) l;
+
+revoke all on public.investment_summary from anon;
+grant select on public.investment_summary to authenticated;
 
 commit;

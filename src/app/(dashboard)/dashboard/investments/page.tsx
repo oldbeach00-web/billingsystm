@@ -15,6 +15,9 @@ import {
   PAYMENT_MODES,
   type FinanceAccount,
   type Investment,
+  type InvestmentSummary,
+  type LedgerRow,
+  type LedgerSource,
   type PaymentMode,
 } from "@/lib/finance";
 import {
@@ -46,12 +49,42 @@ const emptyForm = () => ({
   notes: "",
 });
 
+// What counts against the Available Investment Balance (same rule as the
+// investment_summary view): money actually paid out as supplier payments,
+// expenses and salaries, less refunds suppliers paid back.
+const SPEND_SOURCES: LedgerSource[] = ["supplier_payment", "expense", "salary", "supplier_refund"];
+const SPEND_LABEL: Record<string, string> = {
+  supplier_payment: "Supplier payment",
+  expense: "Expense",
+  salary: "Salary",
+  supplier_refund: "Refund from supplier",
+};
+const num = (v: unknown) => Number(v ?? 0);
+
 const loadPage = async () => {
-  const [investments, accounts] = await Promise.all([
+  const [investments, accounts, summaryRows, spending] = await Promise.all([
     loadAll<Investment>("investments", "investment_date", false),
     loadAll<FinanceAccount>("finance_accounts", "name"),
+    fdb("investment_summary").select("*"),
+    loadAll<LedgerRow>("money_ledger", "entry_date", false, (q) => q.in("source", SPEND_SOURCES)),
   ]);
-  return { investments, accounts };
+  if (summaryRows.error) throw new Error(summaryRows.error.message);
+  const s = (summaryRows.data?.[0] ?? {}) as Partial<Record<keyof InvestmentSummary, unknown>>;
+  const summary: InvestmentSummary = {
+    total_investment: num(s.total_investment),
+    supplier_payments: num(s.supplier_payments),
+    expenses: num(s.expenses),
+    salaries: num(s.salaries),
+    total_spent: num(s.total_spent),
+    refunds_received: num(s.refunds_received),
+    available_balance: num(s.available_balance),
+  };
+  return { investments, accounts, summary, spending };
+};
+
+const emptySummary: InvestmentSummary = {
+  total_investment: 0, supplier_payments: 0, expenses: 0, salaries: 0,
+  total_spent: 0, refunds_received: 0, available_balance: 0,
 };
 
 /** Investor names are grouped ignoring case and extra spaces. */
@@ -61,8 +94,14 @@ export default function InvestmentsPage() {
   const { data, error, isLoading, reload } = useLoad(loadPage, {
     investments: [] as Investment[],
     accounts: [] as FinanceAccount[],
+    summary: emptySummary,
+    spending: [] as LedgerRow[],
   });
-  const { investments, accounts } = data;
+  const { investments, accounts, summary, spending } = data;
+  const [spendFilter, setSpendFilter] = useState<"all" | LedgerSource>("all");
+  const [showAllSpending, setShowAllSpending] = useState(false);
+  const spendingShown = spending.filter((r) => spendFilter === "all" || r.source === spendFilter);
+  const SPEND_PAGE = 50;
 
   const [search, setSearch] = useState("");
   const [investorFilter, setInvestorFilter] = useState<string | null>(null);
@@ -195,14 +234,59 @@ export default function InvestmentsPage() {
 
       <p className="text-sm text-gray-500 dark:text-gray-400">
         Investments are not sales or income: they are left out of Profit &amp; Loss and sales reports. The money is
-        added to the Cash, UPI or Bank account it was received in.
+        added to the Cash, UPI or Bank account it was received in. Spending reduces the available balance below,
+        never an investor&apos;s own record.
       </p>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Total investment" value={total} tone="good" hint={`${investors.length} investor${investors.length === 1 ? "" : "s"} · ${investments.length} record${investments.length === 1 ? "" : "s"}`} />
-        {byMode.map((m) => (
-          <StatCard key={m.value} label={`Received by ${m.label}`} value={m.amount} />
-        ))}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" data-balance>
+        <StatCard
+          label="Total investment"
+          value={total}
+          hint={`${investors.length} investor${investors.length === 1 ? "" : "s"} · ${byMode.filter((m) => m.amount > 0).map((m) => `${m.label} ${formatCurrency(m.amount)}`).join(" · ") || "none yet"}`}
+        />
+        <StatCard
+          label="Total amount spent"
+          value={summary.total_spent}
+          tone="bad"
+          hint={summary.refunds_received > 0 ? `Refunds received ${formatCurrency(summary.refunds_received)} are added back` : "Supplier payments, expenses and salaries paid"}
+        />
+        <StatCard
+          label="Available investment balance"
+          value={summary.available_balance}
+          tone={summary.available_balance < 0 ? "bad" : "good"}
+          hint={summary.available_balance < 0 ? `Over-spent by ${formatCurrency(-summary.available_balance)}` : "Total investment − amount spent + refunds"}
+        />
+      </div>
+
+      <div className={cn(cardClass, "p-4 text-sm")} data-breakdown>
+        <h3 className="font-semibold text-gray-900 dark:text-white mb-2">How the available balance is worked out</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+          <div>
+            {[
+              ["Total investment", total],
+              ["− Supplier payments (purchase invoices, bills, advances)", summary.supplier_payments],
+              ["− Expenses (rent, electricity, …)", summary.expenses],
+              ["− Salaries", summary.salaries],
+              ["+ Refunds received from suppliers", summary.refunds_received],
+            ].map(([label, value]) => (
+              <div key={label as string} className="flex justify-between py-1 text-gray-700 dark:text-gray-300">
+                <span>{label}</span>
+                <span className="tabular-nums whitespace-nowrap">{formatCurrency(value as number)}</span>
+              </div>
+            ))}
+            <div className={cn("flex justify-between py-1 font-semibold border-t border-gray-200 dark:border-gray-700", summary.available_balance < 0 ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400")}>
+              <span>= Available investment balance</span>
+              <span className="tabular-nums whitespace-nowrap">{formatCurrency(summary.available_balance)}</span>
+            </div>
+          </div>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-2 md:mt-1">
+            Only money actually paid is counted, including part payments. Unpaid bills are not counted until they are
+            paid. Correcting or deleting a payment or expense updates the balance automatically, and nothing is
+            counted twice. Customer refunds, other income and transfers between your own accounts are not spending.
+            Each investor&apos;s record and the total investment never go down because of spending. Investments are
+            not income, so they stay out of Profit &amp; Loss.
+          </p>
+        </div>
       </div>
 
       {isLoading ? (
@@ -309,6 +393,63 @@ export default function InvestmentsPage() {
                     <td className="px-4 py-2" colSpan={4}>{visible.length === investments.length ? "Total" : `Total of ${visible.length} shown`}</td>
                     <td className="px-4 py-2 text-right whitespace-nowrap">{formatCurrency(visibleTotal)}</td>
                     <td />
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+
+          <div className={cn(cardClass, "overflow-x-auto")} data-spending>
+            <div className="px-4 pt-4 pb-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 className="font-semibold text-gray-900 dark:text-white">Where the money went</h3>
+              <select value={spendFilter} onChange={(e) => setSpendFilter(e.target.value as typeof spendFilter)} className={cn(inputClass, "sm:w-56")} aria-label="Spending type">
+                <option value="all">All spending and refunds</option>
+                <option value="supplier_payment">Supplier payments</option>
+                <option value="expense">Expenses</option>
+                <option value="salary">Salaries</option>
+                <option value="supplier_refund">Refunds from suppliers</option>
+              </select>
+            </div>
+            <table className="min-w-full text-sm divide-y divide-gray-200 dark:divide-gray-700">
+              <thead className="bg-gray-50 dark:bg-gray-900/50 text-xs uppercase text-gray-500 dark:text-gray-400">
+                <tr>
+                  <th className="px-4 py-3 text-left">Date</th>
+                  <th className="px-4 py-3 text-left">Type</th>
+                  <th className="px-4 py-3 text-left">Details</th>
+                  <th className="px-4 py-3 text-left">Paid from</th>
+                  <th className="px-4 py-3 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 dark:divide-gray-700 text-gray-700 dark:text-gray-300">
+                {spendingShown.length === 0 && (
+                  <tr><td colSpan={5} className="px-4 py-8 text-center text-gray-500">Nothing paid out yet.</td></tr>
+                )}
+                {(showAllSpending ? spendingShown : spendingShown.slice(0, SPEND_PAGE)).map((r) => (
+                  <tr key={`${r.source}-${r.source_id}`} data-spend={r.source}>
+                    <td className="px-4 py-2 whitespace-nowrap">{formatDate(r.entry_date)}</td>
+                    <td className="px-4 py-2 whitespace-nowrap">{SPEND_LABEL[r.source] ?? r.source}</td>
+                    <td className="px-4 py-2">{r.party ? <span className="font-medium text-gray-900 dark:text-white">{r.party} · </span> : null}{r.description}</td>
+                    <td className="px-4 py-2 whitespace-nowrap"><ModeBadge mode={r.mode} /> <span className="text-xs text-gray-500">{accountName(r.account_id)}</span></td>
+                    <td className={cn("px-4 py-2 text-right font-semibold whitespace-nowrap", r.direction > 0 ? "text-emerald-600" : "text-red-600")}>
+                      {r.direction > 0 ? "+ " : "− "}{formatCurrency(r.amount)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              {spendingShown.length > 0 && (
+                <tfoot className="bg-gray-50 dark:bg-gray-900/50 font-semibold text-gray-900 dark:text-white">
+                  <tr>
+                    <td className="px-4 py-2" colSpan={4}>
+                      Net spent{spendFilter !== "all" ? ` (${SPEND_LABEL[spendFilter]})` : ""} · {spendingShown.length} record{spendingShown.length === 1 ? "" : "s"}
+                      {spendingShown.length > SPEND_PAGE && (
+                        <button onClick={() => setShowAllSpending(!showAllSpending)} className="ml-3 text-xs font-medium text-indigo-600 hover:underline">
+                          {showAllSpending ? `Show latest ${SPEND_PAGE}` : `Show all ${spendingShown.length}`}
+                        </button>
+                      )}
+                    </td>
+                    <td className="px-4 py-2 text-right whitespace-nowrap" data-net-spent>
+                      {formatCurrency(round2(spendingShown.reduce((s, r) => s - r.direction * r.amount, 0)))}
+                    </td>
                   </tr>
                 </tfoot>
               )}
