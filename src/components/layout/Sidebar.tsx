@@ -15,6 +15,7 @@ import {
   ArrowLeftRight,
   X,
   Wallet,
+  HandCoins,
   TrendingUp,
   UserCog,
   Landmark,
@@ -77,6 +78,11 @@ const navItems: NavItem[] = [
     label: "Income & Expenses",
     href: "/dashboard/income-expense",
     icon: Wallet,
+  },
+  {
+    label: "Investments",
+    href: "/dashboard/investments",
+    icon: HandCoins,
   },
   {
     label: "Profit & Loss",

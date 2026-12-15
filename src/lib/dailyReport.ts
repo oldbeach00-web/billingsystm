@@ -166,6 +166,8 @@ export interface AccountReconciliation {
   otherIncome: number;
   supplierRefunds: number;
   transfersIn: number;
+  /** money put in by investors (capital, not income) */
+  investments: number;
   supplierPayments: number;
   expenses: number;
   salaries: number;
@@ -269,6 +271,12 @@ export interface DailyReport {
     otherIncome: MoneyLine[];
     otherIncomeByMode: ModeAmounts;
     otherIncomeTotal: number;
+  };
+  /** Money put into the business by investors on the day (not income) */
+  investments: {
+    lines: MoneyLine[];
+    byMode: ModeAmounts;
+    total: number;
   };
   accounts: AccountReconciliation[];
   /** Totals of the account reconciliations, per mode */
@@ -554,6 +562,7 @@ export function buildDailyReport(
       otherIncome: of("income"),
       supplierRefunds: of("supplier_refund"),
       transfersIn: of("transfer_in"),
+      investments: of("investment"),
       supplierPayments: of("supplier_payment"),
       expenses: of("expense"),
       salaries: of("salary"),
@@ -568,7 +577,7 @@ export function buildDailyReport(
   accounts.sort((x, y) => kindOrder(x.kind) - kindOrder(y.kind) || x.name.localeCompare(y.name));
 
   const numericKeys = [
-    "opening", "customerReceipts", "otherIncome", "supplierRefunds", "transfersIn",
+    "opening", "customerReceipts", "otherIncome", "supplierRefunds", "transfersIn", "investments",
     "supplierPayments", "expenses", "salaries", "customerRefunds", "transfersOut",
     "moneyIn", "moneyOut", "closing",
   ] as const;
@@ -668,6 +677,11 @@ export function buildDailyReport(
       otherIncome: incomeRows.map(toMoneyLine),
       otherIncomeByMode: byModeOf(incomeRows),
       otherIncomeTotal: sum(incomeRows.map((r) => r.amount)),
+    },
+    investments: {
+      lines: daySource("investment").map(toMoneyLine),
+      byMode: byModeOf(daySource("investment")),
+      total: sum(daySource("investment").map((r) => r.amount)),
     },
     accounts,
     modeTotals,

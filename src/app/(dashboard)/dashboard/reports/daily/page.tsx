@@ -57,6 +57,7 @@ const RECON_LINES: { key: keyof DailyReport["accounts"][number]; label: string }
   { key: "otherIncome", label: "+ Other income" },
   { key: "supplierRefunds", label: "+ Refunds from suppliers" },
   { key: "transfersIn", label: "+ Transfers in" },
+  { key: "investments", label: "+ Investments received" },
   { key: "supplierPayments", label: "− Paid to suppliers" },
   { key: "expenses", label: "− Expenses" },
   { key: "salaries", label: "− Salaries" },
@@ -214,6 +215,9 @@ function ReportView({ report }: { report: DailyReport }) {
             <Line key={m} label={modeLabel(m)} value={money(expenses.salaryByMode[m])} muted />
           ))}
           <Line label="Other income" value={money(expenses.otherIncomeTotal)} />
+          {report.investments.total !== 0 && (
+            <Line label="Investments received (not income)" value={money(report.investments.total)} />
+          )}
         </Section>
       </div>
 

@@ -77,6 +77,8 @@ NEXT_PUBLIC_APP_TIMEZONE=Asia/Kolkata
    Then `20261215000000_fixed_discounts.sql`: discounts as a % or a fixed ₹
    amount, per item and for the whole bill, on customer bills and purchase
    invoices.
+   Then `20261216000000_investments.sql`: the Investments page (money put in
+   by investors, added to Cash / UPI / Bank balances, kept out of profit).
 7. In Settings, enter your shop name and address.
 8. Authentication → Providers → Email: turn **off** "Allow new users to sign up".
 
