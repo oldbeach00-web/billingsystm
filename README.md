@@ -79,6 +79,9 @@ NEXT_PUBLIC_APP_TIMEZONE=Asia/Kolkata
    invoices.
    Then `20261216000000_investments.sql`: the Investments page (money put in
    by investors, added to Cash / UPI / Bank balances, kept out of profit).
+   Then `20261217000000_invoice_editing.sql`: "Edit" on saved customer bills
+   and purchase invoices (add a forgotten item, change or remove lines), with
+   stock moved only by the difference, payments kept and an edit history.
 7. In Settings, enter your shop name and address.
 8. Authentication → Providers → Email: turn **off** "Allow new users to sign up".
 
