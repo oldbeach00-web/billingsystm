@@ -1,6 +1,7 @@
 // Title shown in the top header for each page. More specific paths first.
 const PAGE_TITLES: [prefix: string, title: string][] = [
   ["/dashboard/invoices/new", "New Bill"],
+  ["/dashboard/invoices/", "Edit Invoice"],
   ["/dashboard/invoices", "Invoices"],
   ["/dashboard/customers", "Customers"],
   ["/dashboard/due", "Balance Amount"],

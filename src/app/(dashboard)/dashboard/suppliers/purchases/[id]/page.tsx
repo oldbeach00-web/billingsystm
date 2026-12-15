@@ -142,7 +142,10 @@ export default function PurchaseInvoicePage() {
           <Link href="/dashboard/suppliers/purchases" className={secondaryButton}><ArrowLeft className="w-4 h-4" /> All purchases</Link>
           <button onClick={() => window.print()} className={secondaryButton}><Printer className="w-4 h-4" /> Print</button>
           {bill.status !== "cancelled" && (
-            <button onClick={() => setCorrecting(true)} className={secondaryButton}><Pencil className="w-4 h-4" /> Correct prices</button>
+            <>
+              <Link href={`/dashboard/suppliers/purchases/${id}/edit`} className={primaryButton}><Pencil className="w-4 h-4" /> Edit invoice</Link>
+              <button onClick={() => setCorrecting(true)} className={secondaryButton}><Pencil className="w-4 h-4" /> Correct prices</button>
+            </>
           )}
           {open && <button onClick={openPay} className={primaryButton}><Wallet className="w-4 h-4" /> Pay balance</button>}
           {bill.status === "unpaid" && (

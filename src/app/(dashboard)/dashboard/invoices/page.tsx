@@ -633,6 +633,17 @@ export default function InvoicesPage() {
                         )}
 
                         {status !== "cancelled" && status !== "draft" && (
+                          <Link
+                            href={`/dashboard/invoices/${inv.id}/edit`}
+                            className="ml-2 inline-flex items-center gap-1 px-3 py-1.5 bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-900/50 rounded-lg transition-colors text-xs font-semibold"
+                            title="Add, change or remove items"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            Edit
+                          </Link>
+                        )}
+
+                        {status !== "cancelled" && status !== "draft" && (
                           <button
                             onClick={() => setCorrecting({ id: inv.id, label: `Invoice ${inv.invoice_number} · ${inv.customer?.name || WALK_IN_NAME} · ${formatDate(inv.issue_date)}` })}
                             className="ml-2 inline-flex items-center gap-1 px-3 py-1.5 bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/50 rounded-lg transition-colors text-xs font-semibold"
