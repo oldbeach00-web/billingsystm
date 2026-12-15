@@ -45,6 +45,7 @@ const SOURCE_LABELS: Record<string, string> = {
   supplier_refund: "Refund from supplier",
   transfer_in: "Transfer in",
   transfer_out: "Transfer out",
+  investment: "Investment",
 };
 
 const loadPage = async () => {

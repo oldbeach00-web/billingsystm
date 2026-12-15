@@ -48,6 +48,7 @@ const TYPE_LABEL: Record<string, string> = {
   purchase_invoice: "Purchase invoice",
   supplier_bill: "Supplier bill",
   finance_entry: "Income / expense",
+  investment: "Investment",
   staff: "Staff salary",
   account: "Account opening balance",
   supplier: "Supplier opening balance",

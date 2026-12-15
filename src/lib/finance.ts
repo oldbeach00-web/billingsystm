@@ -176,6 +176,35 @@ export interface SupplierPayment {
   notes: string | null;
 }
 
+/** Money put into the business by an investor or partner (not income). */
+export interface Investment {
+  id: string;
+  investor_name: string;
+  investment_date: string;
+  amount: number;
+  payment_mode: PaymentMode;
+  account_id: string;
+  reference: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Available Investment Balance (view investment_summary): worked out from
+ * the money ledger on every read, so nothing is ever deducted twice.
+ * total_spent = supplier payments + expenses + salaries actually paid.
+ */
+export interface InvestmentSummary {
+  total_investment: number;
+  supplier_payments: number;
+  expenses: number;
+  salaries: number;
+  total_spent: number;
+  refunds_received: number;
+  available_balance: number;
+}
+
 export interface AccountTransfer {
   id: string;
   transfer_date: string;
@@ -194,7 +223,9 @@ export type LedgerSource =
   | "supplier_payment"
   | "supplier_refund"
   | "transfer_in"
-  | "transfer_out";
+  | "transfer_out"
+  /** money put into the business by an investor: not income */
+  | "investment";
 
 export interface LedgerRow {
   entry_date: string;
@@ -314,7 +345,8 @@ export interface ProfitAndLoss {
 /**
  * Cash-basis profit & loss: money actually received and paid in the period,
  * optionally for one payment mode. Transfers between your own accounts are
- * not income or expense, so they are left out. Refunds reduce sales in the
+ * not income or expense, so they are left out, and so is money put in by
+ * investors (capital, not income). Refunds reduce sales in the
  * period they were paid back. Supplier payments count as expenses when paid
  * (stock still on hand is not valued).
  */
@@ -334,7 +366,9 @@ export function computeProfitAndLoss(
       inRange(r.entry_date, from, to) &&
       (mode === "all" || r.mode === mode) &&
       r.source !== "transfer_in" &&
-      r.source !== "transfer_out"
+      r.source !== "transfer_out" &&
+      // Investments are capital put into the business, not income
+      r.source !== "investment"
   );
   const sum = (source: LedgerSource) =>
     round2(rows.filter((r) => r.source === source).reduce((s, r) => s + r.amount, 0));

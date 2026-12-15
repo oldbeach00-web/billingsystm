@@ -407,9 +407,9 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
 
   // ── D. Expenses and salary ──
   w.section("D. Expenses and Salary");
-  const moneyTable = (lines: DailyReport["expenses"]["lines"], party: boolean) =>
+  const moneyTable = (lines: DailyReport["expenses"]["lines"], party: boolean, partyLabel = "Paid to") =>
     w.table({
-      head: [[party ? "Paid to" : "Details", ...(party ? ["For"] : []), "Mode", "Account", right("Amount")]],
+      head: [[party ? partyLabel : "Details", ...(party ? ["For"] : []), "Mode", "Account", right("Amount")]],
       body: lines.map((l) => [
         party ? l.party : l.description,
         ...(party ? [l.description] : []),
@@ -437,6 +437,10 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
     w.subheading("Salary payments");
     moneyTable(expenses.salaries, true);
   }
+  if (report.investments.lines.length) {
+    w.subheading("Investments received (capital, not income)");
+    moneyTable(report.investments.lines, true, "Investor");
+  }
   if (expenses.otherIncome.length) {
     w.subheading("Other income");
     moneyTable(expenses.otherIncome, false);
@@ -454,6 +458,7 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
     { key: "otherIncome", label: "Other income", sign: "+" },
     { key: "supplierRefunds", label: "Refunds from suppliers", sign: "+" },
     { key: "transfersIn", label: "Transfers in", sign: "+" },
+    { key: "investments", label: "Investments received", sign: "+" },
     { key: "supplierPayments", label: "Paid to suppliers (purchases)", sign: "−" },
     { key: "expenses", label: "Expenses", sign: "−" },
     { key: "salaries", label: "Salary payments", sign: "−" },
@@ -586,6 +591,7 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
       supplier_refund: "Refund from supplier",
       transfer_in: "Transfer in",
       transfer_out: "Transfer out",
+      investment: "Investment",
     };
     w.table({
       head: [["Type", "Details", "Party", "Account", right("In"), right("Out")]],
@@ -625,6 +631,9 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
       { label: "Paid to suppliers", value: rupees(purchases.paidTotal) },
       { label: "Expenses", value: rupees(expenses.total) },
       { label: "Salary payments", value: rupees(expenses.salaryTotal) },
+      ...(report.investments.total
+        ? [{ label: "Investments received (not income)", value: rupees(report.investments.total) }]
+        : []),
       { label: "Net profit / loss (cash basis)", value: rupees(profit.cash.netProfit), total: true },
       { label: "Expected closing cash", value: rupees(totalOf("cash")), total: true },
       { label: "Expected closing UPI", value: rupees(totalOf("upi")) },

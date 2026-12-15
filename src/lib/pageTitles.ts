@@ -11,6 +11,7 @@ const PAGE_TITLES: [prefix: string, title: string][] = [
   ["/dashboard/payments", "Payments"],
   ["/dashboard/stock", "Stock"],
   ["/dashboard/income-expense", "Income & Expenses"],
+  ["/dashboard/investments", "Investments"],
   ["/dashboard/profit-loss", "Profit & Loss"],
   ["/dashboard/staff", "Staff & Salaries"],
   ["/dashboard/accounts", "Bank & Accounts"],
