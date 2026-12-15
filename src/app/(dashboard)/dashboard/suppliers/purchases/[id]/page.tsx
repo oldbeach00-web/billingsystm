@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { ArrowLeft, Ban, CheckCircle2, Loader2, Pencil, Printer, Wallet } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, Loader2, Pencil, Printer, Undo2, Wallet } from "lucide-react";
 import { CorrectPricesModal } from "@/components/finance/CorrectPricesModal";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { gstByRate, localDateString, round2, splitGst, toPaise } from "@/lib/billing";
@@ -47,12 +47,16 @@ export default function PurchaseInvoicePage() {
     if (billErr) throw new Error(billErr.message);
     if (!bill) throw new Error("Purchase invoice not found.");
     const b = bill as SupplierBill;
-    const [items, payments, accounts, supplier, shop] = await Promise.all([
+    const [items, payments, accounts, supplier, shop, returns] = await Promise.all([
       loadAll<PurchaseInvoiceItem>("purchase_invoice_items", "line_no", true, (q) => q.eq("bill_id", id)),
       loadAll<SupplierPayment>("supplier_payments", "payment_date", true, (q) => q.eq("supplier_bill_id", id)),
       loadAll<FinanceAccount>("finance_accounts", "name"),
       fdb("suppliers").select("*").eq("id", b.supplier_id).maybeSingle(),
       loadAll<{ id: string; key: string; value: unknown }>("settings", "key", true, (q) => q.in("key", ["shop_name", "shop_gstin", "shop_address"])),
+      // Purchase returns (debit notes) against this invoice; none if the table is not there yet
+      loadAll<{ id: string; return_number: string; return_date: string; total_amount: number; applied_to_due: number; refund_amount: number }>(
+        "purchase_returns", "return_date", true, (q) => q.select("id, return_number, return_date, total_amount, applied_to_due, refund_amount").eq("bill_id", id)
+      ).catch(() => []),
     ]);
     const setting = (k: string) => {
       const v = shop.find((s) => s.key === k)?.value;
@@ -65,6 +69,7 @@ export default function PurchaseInvoicePage() {
       accounts,
       supplier: (supplier.data ?? null) as Supplier | null,
       shop: { name: setting("shop_name"), gstin: setting("shop_gstin"), address: setting("shop_address") },
+      returns,
     };
   }, [id]);
 
@@ -75,8 +80,11 @@ export default function PurchaseInvoicePage() {
     accounts: [] as FinanceAccount[],
     supplier: null as Supplier | null,
     shop: { name: "", gstin: "", address: "" },
+    returns: [] as { id: string; return_number: string; return_date: string; total_amount: number; applied_to_due: number; refund_amount: number }[],
   });
-  const { bill, items, payments, accounts, supplier, shop } = data;
+  const { bill, items, payments, accounts, supplier, shop, returns } = data;
+  const hasReturns = returns.length > 0;
+  const returnedApplied = Math.round(returns.reduce((s, r) => s + Number(r.applied_to_due), 0) * 100) / 100;
 
   const [pay, setPay] = useState<{ mode: PaymentMode; account_id: string; amount: string; date: string; reference: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -141,14 +149,17 @@ export default function PurchaseInvoicePage() {
         <PageHeader title={`Purchase Invoice ${bill.bill_number || ""}`.trim()} subtitle={`${supplier?.name ?? "Supplier"} · ${formatDate(bill.bill_date)}`}>
           <Link href="/dashboard/suppliers/purchases" className={secondaryButton}><ArrowLeft className="w-4 h-4" /> All purchases</Link>
           <button onClick={() => window.print()} className={secondaryButton}><Printer className="w-4 h-4" /> Print</button>
-          {bill.status !== "cancelled" && (
+          {bill.status !== "cancelled" && !hasReturns && (
             <>
               <Link href={`/dashboard/suppliers/purchases/${id}/edit`} className={primaryButton}><Pencil className="w-4 h-4" /> Edit invoice</Link>
               <button onClick={() => setCorrecting(true)} className={secondaryButton}><Pencil className="w-4 h-4" /> Correct prices</button>
             </>
           )}
+          {bill.status !== "cancelled" && bill.is_purchase_invoice && (
+            <Link href={`/dashboard/suppliers/purchases/${id}/return`} className={cn(secondaryButton, "text-rose-700")}><Undo2 className="w-4 h-4" /> Purchase return</Link>
+          )}
           {open && <button onClick={openPay} className={primaryButton}><Wallet className="w-4 h-4" /> Pay balance</button>}
-          {bill.status === "unpaid" && (
+          {bill.status === "unpaid" && !hasReturns && (
             <button onClick={cancel} disabled={busy} className={cn(secondaryButton, "text-red-600")}><Ban className="w-4 h-4" /> Cancel invoice</button>
           )}
         </PageHeader>
@@ -262,10 +273,33 @@ export default function PurchaseInvoicePage() {
             <Line label="Taxable value" value={round2(bill.amount - Number(bill.tax_amount || 0))} />
             {bill.supply_type === "inter" ? <Line label="IGST" value={gst.igst} /> : (<><Line label="CGST" value={gst.cgst} /><Line label="SGST" value={gst.sgst} /></>)}
             <Line label="Invoice total" value={bill.amount} strong />
-            <Line label="Paid" value={bill.amount_paid} />
+            <Line label="Paid" value={Math.round((bill.amount_paid - returnedApplied) * 100) / 100} />
+            {returnedApplied > 0 && <Line label="Settled by purchase returns" value={returnedApplied} />}
             <Line label="Balance owed" value={bill.status === "cancelled" ? 0 : bill.amount_due} strong />
           </div>
         </div>
+
+        {hasReturns && (
+          <div data-purchase-returns>
+            <p className="text-xs uppercase text-gray-500 mb-1">Purchase returns (debit notes)</p>
+            <table className="w-full text-sm">
+              <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
+                {returns.map((r) => (
+                  <tr key={r.id}>
+                    <td className="py-2"><Link href={`/dashboard/returns/purchase/${r.id}`} className="text-indigo-600 hover:underline">{r.return_number}</Link></td>
+                    <td className="py-2 whitespace-nowrap">{formatDate(r.return_date)}</td>
+                    <td className="py-2 text-xs text-gray-500">
+                      {Number(r.applied_to_due) > 0 ? `owed −${formatCurrency(Number(r.applied_to_due))}` : ""}
+                      {Number(r.refund_amount) > 0 ? ` refund ${formatCurrency(Number(r.refund_amount))}` : ""}
+                    </td>
+                    <td className="py-2 text-right font-semibold">{formatCurrency(Number(r.total_amount))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-xs text-gray-500 mt-1">This invoice has returns, so it can no longer be edited, price-corrected or cancelled.</p>
+          </div>
+        )}
 
         <div>
           <p className="text-xs uppercase text-gray-500 mb-1">Payments</p>

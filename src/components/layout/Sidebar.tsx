@@ -23,6 +23,7 @@ import {
   ShoppingCart,
   History,
   ClipboardList,
+  Undo2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -108,6 +109,11 @@ const navItems: NavItem[] = [
     label: "Purchase Invoices",
     href: "/dashboard/suppliers/purchases",
     icon: ShoppingCart,
+  },
+  {
+    label: "Returns",
+    href: "/dashboard/returns",
+    icon: Undo2,
   },
   {
     label: "Reports",

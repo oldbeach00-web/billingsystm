@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Eye, Plus } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { returnSettlements } from "@/lib/returns";
 import { localDateString, round2 } from "@/lib/billing";
 import { inRange, loadAll, type Supplier, type SupplierBill } from "@/lib/finance";
 import {
@@ -28,7 +29,9 @@ const loadPage = async () => {
   ]);
   const itemCount = new Map<string, number>();
   for (const i of items) itemCount.set(i.bill_id, (itemCount.get(i.bill_id) ?? 0) + 1);
-  return { bills, suppliers, itemCount };
+  // Purchase returns: the part that settled a bill is not a payment
+  const returned = await returnSettlements("purchase", bills.map((b) => b.id));
+  return { bills, suppliers, itemCount, returned };
 };
 
 export default function PurchaseInvoicesPage() {
@@ -36,6 +39,7 @@ export default function PurchaseInvoicesPage() {
     bills: [] as SupplierBill[],
     suppliers: [] as Supplier[],
     itemCount: new Map<string, number>(),
+    returned: {} as Awaited<ReturnType<typeof returnSettlements>>,
   });
   const [from, setFrom] = useState(() => {
     const d = new Date();
@@ -61,7 +65,8 @@ export default function PurchaseInvoicesPage() {
   const totals = {
     total: sum((b) => b.amount),
     gst: sum((b) => Number(b.tax_amount || 0)),
-    paid: sum((b) => b.amount_paid),
+    paid: sum((b) => b.amount_paid - (data.returned[b.id]?.settled ?? 0)),
+    returned: sum((b) => data.returned[b.id]?.total ?? 0),
     due: sum((b) => b.amount_due),
   };
 
@@ -101,7 +106,7 @@ export default function PurchaseInvoicesPage() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard label="Purchases (incl. GST)" value={totals.total} />
             <StatCard label="Input GST" value={totals.gst} hint="Claimable as input tax credit" />
-            <StatCard label="Paid" value={totals.paid} tone="good" />
+            <StatCard label="Paid" value={totals.paid} tone="good" hint={totals.returned > 0 ? `Purchase returns ${formatCurrency(totals.returned)}` : undefined} />
             <StatCard label="Still owed" value={totals.due} tone={totals.due > 0 ? "bad" : "good"} />
           </div>
 

@@ -36,6 +36,8 @@ export default function ReportsPage() {
   >([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  // Sales returns (credit notes): per invoice, total returned and part that settled the bill
+  const [salesReturns, setSalesReturns] = useState<{ invoice_id: string; total_amount: number; applied_to_due: number }[]>([]);
 
   // Date Filters
   const [startDate, setStartDate] = useState("");
@@ -90,6 +92,12 @@ export default function ReportsPage() {
       setInvoiceItems(mappedItems);
       setProducts(prods || []);
       setCustomers(custs || []);
+
+      // Returns are optional (the table exists once the returns migration is run)
+      const { data: rets } = await fetchAllRows<{ id: string; invoice_id: string; total_amount: number; applied_to_due: number }>(() =>
+        db.from("sales_returns").select("id, invoice_id, total_amount, applied_to_due").order("id")
+      );
+      setSalesReturns((rets ?? []).map((r) => ({ ...r, total_amount: Number(r.total_amount), applied_to_due: Number(r.applied_to_due) })));
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Error loading reports data."
@@ -164,10 +172,17 @@ export default function ReportsPage() {
     0
   );
 
+  // Returns against the invoices in view
+  const viewIds = new Set(filteredInvoices.map((i) => i.id));
+  const viewReturns = salesReturns.filter((r) => viewIds.has(r.invoice_id));
+  const totalReturns = viewReturns.reduce((s, r) => s + r.total_amount, 0);
+  const returnSettled = viewReturns.reduce((s, r) => s + r.applied_to_due, 0);
+
+  // money actually paid: a return that settled part of a bill is not a payment
   const totalPaid = filteredInvoices.reduce(
     (sum, inv) => sum + Number(inv.amount_paid || 0),
     0
-  );
+  ) - returnSettled;
 
   const totalBalance = filteredInvoices.reduce(
     (sum, inv) =>
@@ -396,6 +411,11 @@ export default function ReportsPage() {
           <p className="text-base font-extrabold text-gray-900 dark:text-white mt-1">
             {formatCurrency(totalSales)}
           </p>
+          {totalReturns > 0 && (
+            <p className="text-[10px] text-rose-600 dark:text-rose-400 mt-0.5" title="Sales returns (credit notes) against these invoices">
+              Returns −{formatCurrency(totalReturns)} · net {formatCurrency(totalSales - totalReturns)}
+            </p>
+          )}
         </div>
 
         {/* Total Paid */}

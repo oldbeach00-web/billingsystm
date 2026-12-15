@@ -177,6 +177,12 @@ function ReportView({ report }: { report: DailyReport }) {
           <Line label="Credit sales (unpaid)" value={money(sales.creditSales)} muted />
           <Line label={`Cancelled invoices (${sales.cancelled.length})`} value={money(sales.cancelledAmount)} />
           <Line label="Refunds paid" value={money(sales.refundTotal)} />
+          {sales.returns.length > 0 && (
+            <>
+              <Line label={`Sales returns (${sales.returns.length})`} value={money(-sales.returnsTotal)} />
+              <Line label="Net sales after returns" value={money(sales.netSales)} strong />
+            </>
+          )}
         </Section>
 
         <Section title="B. Payment Summary">
@@ -201,6 +207,9 @@ function ReportView({ report }: { report: DailyReport }) {
           <Line label="UPI" value={money(purchases.paid.upi)} muted />
           <Line label="Bank" value={money(purchases.paid.bank)} muted />
           {purchases.refundTotal !== 0 && <Line label="Refunds from suppliers" value={money(purchases.refundTotal)} />}
+          {purchases.returns.length > 0 && (
+            <Line label={`Purchase returns (${purchases.returns.length})`} value={money(-purchases.returnsTotal)} />
+          )}
           <Line label="Owed to suppliers at end of day" value={money(purchases.outstandingTotal)} strong />
           {purchases.advancesTotal !== 0 && <Line label="Advances paid to suppliers" value={money(purchases.advancesTotal)} />}
         </Section>
