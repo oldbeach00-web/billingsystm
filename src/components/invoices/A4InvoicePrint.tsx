@@ -14,7 +14,7 @@ import type {
 } from "@/types/database";
 import { A5InvoiceSheets } from "@/components/invoices/A5InvoiceSheets";
 import { returnSettlements } from "@/lib/returns";
-import { ThermalReceipt, useInvoicePayments } from "@/components/invoices/ThermalReceipt";
+import { ThermalReceipt, printThermalReceipt, useInvoicePayments } from "@/components/invoices/ThermalReceipt";
 
 export interface ShopDetails {
   name: string;
@@ -171,67 +171,10 @@ export function A4InvoicePrint({
     void loadShopDetails();
   }, []);
 
-  // 80mm thermal roll: the receipt carries its own styles, and the page is
-  // exactly as long as the receipt, so the printer feeds no blank paper.
+  // 80mm thermal roll: printed by the shared receipt printer
   const handleThermalPrint = () => {
     if (!printRef.current) return;
-
-    const printContents = printRef.current.innerHTML;
-    const safeTitle = String(invoice.invoice_number).replace(/[^A-Za-z0-9/_-]/g, "");
-    const win = window.open("", "_blank", "width=420,height=700");
-    if (!win) return;
-
-    win.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Receipt_${safeTitle}</title>
-          <style id="th-page">@page { size: 80mm 297mm; margin: 0; }</style>
-          <style>
-            html, body { margin: 0; padding: 0; background: #fff; }
-            body { width: 80mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-          </style>
-        </head>
-        <body>
-          ${printContents}
-        </body>
-      </html>
-    `);
-    win.document.close();
-    win.focus();
-
-    const fitAndPrint = () => {
-      const receipt = win.document.querySelector(".th-receipt") as HTMLElement | null;
-      const heightPx = receipt ? receipt.getBoundingClientRect().height : win.document.body.scrollHeight;
-      // px → mm at 96 dpi, plus 2mm so rounding never spills onto a second page
-      const heightMm = Math.ceil((heightPx * 25.4) / 96) + 2;
-      const pageStyle = win.document.getElementById("th-page");
-      if (pageStyle) pageStyle.textContent = `@page { size: 80mm ${heightMm}mm; margin: 0; }`;
-      win.print();
-      win.close();
-    };
-
-    // Measure once the logo (if any) has loaded, so its height is counted
-    const images = Array.from(win.document.images).filter((img) => !img.complete);
-    if (images.length === 0) {
-      setTimeout(fitAndPrint, 100);
-    } else {
-      let pending = images.length;
-      const done = () => {
-        pending -= 1;
-        if (pending === 0) fitAndPrint();
-      };
-      images.forEach((img) => {
-        img.addEventListener("load", done, { once: true });
-        img.addEventListener("error", done, { once: true });
-      });
-      setTimeout(() => {
-        if (pending > 0) {
-          pending = 0;
-          fitAndPrint();
-        }
-      }, 2000);
-    }
+    printThermalReceipt(printRef.current.innerHTML, String(invoice.invoice_number));
   };
 
   const handlePrint = () => {

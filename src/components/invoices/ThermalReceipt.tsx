@@ -35,13 +35,13 @@ const METHOD_LABELS: Record<string, string> = {
 };
 
 // Plain amounts ("1,250.00") in the columns; the ₹ sign only on the big totals
-const amt = (n: number) =>
+export const amt = (n: number) =>
   Number(n || 0).toLocaleString("en-IN", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
 
-const qty = (n: number) =>
+export const qty = (n: number) =>
   Number(n || 0).toLocaleString("en-IN", {
     maximumFractionDigits: 3,
   });
@@ -97,6 +97,69 @@ export function useInvoicePayments(invoiceId: string, enabled: boolean): Receipt
   }, [enabled, invoiceId, loaded?.id]);
 
   return loaded?.id === invoiceId ? loaded.payments : null;
+}
+
+/**
+ * Prints receipt markup on an 80mm thermal roll. The receipt carries its own
+ * styles, and the page is exactly as long as the receipt, so the printer
+ * feeds no blank paper.
+ */
+export function printThermalReceipt(printContents: string, title: string) {
+  const safeTitle = String(title).replace(/[^A-Za-z0-9/_-]/g, "");
+  const win = window.open("", "_blank", "width=420,height=700");
+  if (!win) return;
+
+  win.document.write(`
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Receipt_${safeTitle}</title>
+        <style id="th-page">@page { size: 80mm 297mm; margin: 0; }</style>
+        <style>
+          html, body { margin: 0; padding: 0; background: #fff; }
+          body { width: 80mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        </style>
+      </head>
+      <body>
+        ${printContents}
+      </body>
+    </html>
+  `);
+  win.document.close();
+  win.focus();
+
+  const fitAndPrint = () => {
+    const receipt = win.document.querySelector(".th-receipt") as HTMLElement | null;
+    const heightPx = receipt ? receipt.getBoundingClientRect().height : win.document.body.scrollHeight;
+    // px → mm at 96 dpi, plus 2mm so rounding never spills onto a second page
+    const heightMm = Math.ceil((heightPx * 25.4) / 96) + 2;
+    const pageStyle = win.document.getElementById("th-page");
+    if (pageStyle) pageStyle.textContent = `@page { size: 80mm ${heightMm}mm; margin: 0; }`;
+    win.print();
+    win.close();
+  };
+
+  // Measure once the logo (if any) has loaded, so its height is counted
+  const images = Array.from(win.document.images).filter((img) => !img.complete);
+  if (images.length === 0) {
+    setTimeout(fitAndPrint, 100);
+  } else {
+    let pending = images.length;
+    const done = () => {
+      pending -= 1;
+      if (pending === 0) fitAndPrint();
+    };
+    images.forEach((img) => {
+      img.addEventListener("load", done, { once: true });
+      img.addEventListener("error", done, { once: true });
+    });
+    setTimeout(() => {
+      if (pending > 0) {
+        pending = 0;
+        fitAndPrint();
+      }
+    }, 2000);
+  }
 }
 
 // 80mm roll: 72mm printable on most thermal printers, so 4mm side margins.
