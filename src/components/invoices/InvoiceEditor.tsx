@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, History, Loader2, Plus, Search, Trash2 } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { exactSkuMatch, productForCode } from "@/lib/barcode";
 import {
   clampNumber,
   lineNet,
@@ -550,7 +551,20 @@ function EditorForm({
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search products to add the missing item…" className={cn(inputClass, "pl-9")} aria-label="Search products" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Barcode scanners type the code and press Enter
+                    if (e.key !== "Enter") return;
+                    e.preventDefault();
+                    const scanned = productForCode(products, search);
+                    if (scanned) addProduct(scanned);
+                  }}
+                  placeholder="Scan a barcode, or search products to add the missing item…"
+                  className={cn(inputClass, "pl-9")}
+                  aria-label="Scan a barcode or search products"
+                />
                 {matches.length > 0 && (
                   <div className="absolute z-10 mt-1 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg max-h-72 overflow-y-auto">
                     {matches.map((p) => (
@@ -657,9 +671,11 @@ function EditorForm({
                         e.preventDefault();
                         setQuickActive((i) => (i - 1 + quickMatches.length) % quickMatches.length);
                       } else if (e.key === "Enter") {
-                        // Enter adds the highlighted product instead of submitting the form
+                        // Enter adds the highlighted product instead of submitting the form;
+                        // a scanned code that is exactly a SKU wins over a partial match
                         e.preventDefault();
-                        const pick = quickMatches[quickActive];
+                        const exact = quickActive === 0 ? exactSkuMatch(products, quickSearch) : null;
+                        const pick = exact ?? quickMatches[quickActive];
                         if (pick) quickAdd(pick);
                       }
                     }}

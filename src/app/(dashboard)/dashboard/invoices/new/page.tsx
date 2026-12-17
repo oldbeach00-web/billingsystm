@@ -17,6 +17,7 @@ import {
   Store,
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
+import { productForCode } from "@/lib/barcode";
 import { GstRateInput } from "@/components/GstRateInput";
 import { DiscountInput } from "@/components/DiscountInput";
 import {
@@ -1395,8 +1396,17 @@ export default function NewInvoicePage() {
                       setShowProductDropdown(
                         true
                       )}
+                    onKeyDown={(e) => {
+                      // Barcode scanners type the code and press Enter:
+                      // add the product with that SKU (or the only match)
+                      if (e.key !== "Enter") return;
+                      e.preventDefault();
+                      const scanned = productForCode(products, productSearch);
+                      if (scanned) addProduct(scanned);
+                    }}
                     className="w-full pl-9 pr-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    placeholder="Search and add products by name or SKU..."
+                    placeholder="Scan a barcode, or search products by name or SKU..."
+                    aria-label="Scan a barcode or search products"
                   />
                 </div>
 

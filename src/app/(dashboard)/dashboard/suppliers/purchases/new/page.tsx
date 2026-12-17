@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Plus, Search, Trash2 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
+import { productForCode } from "@/lib/barcode";
 import { GstRateInput } from "@/components/GstRateInput";
 import { DiscountInput } from "@/components/DiscountInput";
 import {
@@ -373,9 +374,16 @@ function NewPurchaseInvoice() {
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search products by name or SKU to add…"
+                  onKeyDown={(e) => {
+                    // Barcode scanners type the code and press Enter
+                    if (e.key !== "Enter") return;
+                    e.preventDefault();
+                    const scanned = productForCode(products, search);
+                    if (scanned) addProduct(scanned);
+                  }}
+                  placeholder="Scan a barcode, or search products by name or SKU to add…"
                   className={cn(inputClass, "pl-9")}
-                  aria-label="Search products"
+                  aria-label="Scan a barcode or search products"
                 />
                 {matches.length > 0 && (
                   <div className="absolute z-20 mt-1 w-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg max-h-64 overflow-y-auto">
