@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Printer } from "lucide-react";
@@ -9,6 +9,9 @@ import { splitGst, round2 } from "@/lib/billing";
 import { fdb, loadAll, modeLabel } from "@/lib/finance";
 import { ErrorBanner, Loading, cardClass, secondaryButton } from "@/components/finance/ui";
 import { useLoad } from "@/components/finance/useLoad";
+import { PaperChoiceToggle, usePaperChoice } from "@/components/invoices/PaperChoice";
+import { printThermalReceipt } from "@/components/invoices/ThermalReceipt";
+import { ReturnThermalReceipt } from "@/components/returns/ReturnThermalReceipt";
 
 interface NoteItem { id: string; description: string; quantity: number; unit_value: number; taxable_amount: number; tax_rate: number; tax_amount: number; total_amount: number }
 
@@ -31,6 +34,10 @@ export default function ReturnNotePage() {
     return { note, items, shop: { name: shop("shop_name"), address: shop("shop_address"), phone: shop("shop_phone"), gstin: shop("shop_gstin") } };
   }, [id, isSales]);
   const { data, error, isLoading } = useLoad(loader, null as Awaited<ReturnType<typeof loader>> | null);
+  // Sales returns can also print as a 3-inch (80mm) receipt
+  const [paper, setPaper] = usePaperChoice("return_print_paper_size");
+  const receiptRef = useRef<HTMLDivElement>(null);
+  const thermal = isSales && paper === "80mm";
 
   if (isLoading) return <Loading />;
   if (!data) return <ErrorBanner message={error || "Return not found."} />;
@@ -42,6 +49,13 @@ export default function ReturnNotePage() {
   const refundHow = isSales
     ? modeLabel(note.refund_method === "bank_transfer" ? "bank" : note.refund_method ?? "")
     : `${modeLabel(note.refund_mode ?? "")}${note.account?.name ? ` · ${note.account.name}` : ""}`;
+  const print = () => {
+    if (thermal && receiptRef.current) {
+      printThermalReceipt(receiptRef.current.innerHTML, `Return_${note.return_number}`);
+    } else {
+      window.print();
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -52,7 +66,10 @@ export default function ReturnNotePage() {
       }`}</style>
       <div className="print:hidden flex flex-wrap gap-2 justify-between">
         <Link href="/dashboard/returns" className={secondaryButton}><ArrowLeft className="w-4 h-4" /> All returns</Link>
-        <button onClick={() => window.print()} className={secondaryButton}><Printer className="w-4 h-4" /> Print</button>
+        <div className="flex flex-wrap gap-2">
+          {isSales && <PaperChoiceToggle value={paper} onChange={setPaper} />}
+          <button onClick={print} className={secondaryButton}><Printer className="w-4 h-4" /> Print</button>
+        </div>
       </div>
 
       <div className={cn(cardClass, "p-6 space-y-5 print:border-0 print:shadow-none")} data-note-view>
@@ -122,6 +139,20 @@ export default function ReturnNotePage() {
           </div>
         </div>
       </div>
+
+      {/* The 80mm receipt, kept off screen; Print sends it to the thermal printer */}
+      {thermal && (
+        <div ref={receiptRef} className="hidden" aria-hidden="true" data-thermal-source>
+          <ReturnThermalReceipt
+            note={note}
+            invoice={doc}
+            customer={party}
+            items={items}
+            shop={shop}
+            refundMethod={refundHow}
+          />
+        </div>
+      )}
     </div>
   );
 }
