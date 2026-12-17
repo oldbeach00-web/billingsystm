@@ -114,6 +114,7 @@ export default function PurchaseInvoicesPage() {
             <table className="min-w-full text-sm divide-y divide-gray-200 dark:divide-gray-700">
               <thead className="bg-gray-50 dark:bg-gray-900/50 text-xs uppercase text-gray-500 dark:text-gray-400">
                 <tr>
+                  <th className="px-4 py-3 text-right w-px whitespace-nowrap">No.</th>
                   <th className="px-4 py-3 text-left">Date</th>
                   <th className="px-4 py-3 text-left">Supplier</th>
                   <th className="px-4 py-3 text-left">Invoice no.</th>
@@ -129,14 +130,15 @@ export default function PurchaseInvoicesPage() {
               <tbody className="divide-y divide-gray-100 dark:divide-gray-700 text-gray-700 dark:text-gray-300">
                 {rows.length === 0 && (
                   <tr>
-                    <td colSpan={10} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={11} className="px-4 py-8 text-center text-gray-500">
                       No purchase invoices in this period.{" "}
                       <Link href="/dashboard/suppliers/purchases/new" className="text-indigo-600 underline">Record one</Link>
                     </td>
                   </tr>
                 )}
-                {rows.map((b) => (
+                {rows.map((b, i) => (
                   <tr key={b.id} className={cn(b.status === "cancelled" && "opacity-60")}>
+                    <td className="px-4 py-3 text-right tabular-nums text-gray-500 dark:text-gray-400 whitespace-nowrap">{i + 1}</td>
                     <td className="px-4 py-3 whitespace-nowrap">{formatDate(b.bill_date)}</td>
                     <td className="px-4 py-3">{supplierName(b.supplier_id)}</td>
                     <td className="px-4 py-3 font-medium">{b.bill_number || "—"}</td>
