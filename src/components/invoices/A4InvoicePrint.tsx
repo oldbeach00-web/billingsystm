@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { db } from "@/lib/db";
 import { X, Printer } from "lucide-react";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
@@ -13,13 +13,14 @@ import {
   type BreakdownLine,
 } from "@/lib/invoiceBreakdown";
 import { sampleShopFields } from "@/lib/shopDetails";
+import { withSavedBuyer, withSavedSeller } from "@/lib/savedDetails";
 import type {
   Invoice,
   Customer,
   InvoiceItem,
   Product,
 } from "@/types/database";
-import { A5InvoiceSheets } from "@/components/invoices/A5InvoiceSheets";
+import { A5InvoiceSheets, a5Rows } from "@/components/invoices/A5InvoiceSheets";
 import { returnSettlements } from "@/lib/returns";
 import { ThermalReceipt, printThermalReceipt, useInvoicePayments } from "@/components/invoices/ThermalReceipt";
 
@@ -69,7 +70,8 @@ const A4_BUDGET = {
   totals: 380,
 };
 const A5_BUDGET = {
-  size: (b: BreakdownLine) => b.rows,
+  // each item also has a quantity × rate line, and a long name takes two lines
+  size: (b: BreakdownLine) => a5Rows(b),
   first: 34,
   rest: 34,
   totals: 12,
@@ -94,10 +96,12 @@ type SettingRow = {
 };
 
 export function A4InvoicePrint({
-  invoice,
+  invoice: rawInvoice,
   shopDetails: initialShopDetails,
   onClose,
 }: A4InvoicePrintProps) {
+  // A reprint shows the customer as they were when the bill was made
+  const invoice = useMemo(() => withSavedBuyer(rawInvoice), [rawInvoice]);
   const printRef = useRef<HTMLDivElement>(null);
 
   // Remembered per device, since each counter has its own printer and paper
@@ -139,8 +143,8 @@ export function A4InvoicePrint({
   const payments = useInvoicePayments(invoice.id, paperSize === "80mm");
   const thermalLoading = paperSize === "80mm" && payments === null;
 
-  const [shopDetails, setShopDetails] = useState<ShopDetails>(
-    initialShopDetails || DEFAULT_SHOP_DETAILS
+  const [shopDetails, setShopDetails] = useState<ShopDetails>(() =>
+    withSavedSeller(initialShopDetails || DEFAULT_SHOP_DETAILS, rawInvoice.seller_details)
   );
 
   useEffect(() => {
@@ -156,7 +160,7 @@ export function A4InvoicePrint({
           settingsMap[String(row.key)] = row.value;
         });
 
-        setShopDetails({
+        setShopDetails(withSavedSeller({
           name: String(
             settingsMap.shop_name || DEFAULT_SHOP_DETAILS.name
           ),
@@ -179,12 +183,12 @@ export function A4InvoicePrint({
             settingsMap.terms_and_conditions != null
               ? String(settingsMap.terms_and_conditions)
               : DEFAULT_SHOP_DETAILS.terms,
-        });
+        }, invoice.seller_details));
       }
     };
 
     void loadShopDetails();
-  }, []);
+  }, [invoice.seller_details]);
 
   // 80mm thermal roll: printed by the shared receipt printer
   const handleThermalPrint = () => {

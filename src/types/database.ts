@@ -128,6 +128,9 @@ export interface Customer {
 export type CustomerKind = "retail" | "wholesale";
 
 export interface Invoice {
+  /** customer and shop details as they were when the bill was made (null on older bills) */
+  buyer_details?: import("@/lib/savedDetails").SavedBuyer | null;
+  seller_details?: import("@/lib/savedDetails").SavedSeller | null;
   id: string;
   invoice_number: string;
   customer_id: string;
