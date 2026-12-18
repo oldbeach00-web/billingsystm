@@ -372,6 +372,7 @@ export default function SuppliersPage() {
             <table className="min-w-full text-sm divide-y divide-gray-200 dark:divide-gray-700">
               <thead className="bg-gray-50 dark:bg-gray-900/50 text-xs uppercase text-gray-500 dark:text-gray-400">
                 <tr>
+                  <th className="pl-4 pr-1 py-2 text-right w-10">#</th>
                   <th className="px-4 py-2 text-left">Supplier</th>
                   <th className="px-4 py-2 text-right">Payable</th>
                   <th className="px-4 py-2" />
@@ -379,10 +380,11 @@ export default function SuppliersPage() {
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-700 text-gray-700 dark:text-gray-300">
                 {list.length === 0 && (
-                  <tr><td colSpan={3} className="px-4 py-8 text-center text-gray-500">No suppliers yet.</td></tr>
+                  <tr><td colSpan={4} className="px-4 py-8 text-center text-gray-500">No suppliers yet.</td></tr>
                 )}
-                {list.map((s) => (
-                  <tr key={s.id} onClick={() => setSelectedId(s.id)} className={cn("cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50", s.id === selected && "bg-indigo-50/50 dark:bg-indigo-900/10", !s.is_active && "opacity-50")}>
+                {list.map((s, i) => (
+                  <tr key={s.id} data-supplier-row onClick={() => setSelectedId(s.id)} className={cn("cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50", s.id === selected && "bg-indigo-50/50 dark:bg-indigo-900/10", !s.is_active && "opacity-50")}>
+                    <td className="pl-4 pr-1 py-2 text-right align-top tabular-nums text-gray-500 dark:text-gray-400" data-serial>{i + 1}</td>
                     <td className="px-4 py-2">
                       <p className="font-medium text-gray-900 dark:text-white">{s.name}</p>
                       <p className="text-xs text-gray-500">{s.phone || ""}</p>
