@@ -831,7 +831,9 @@ export default function NewInvoicePage() {
             ? "Pick a saved customer for this wholesale bill."
             : customers.some((c) => isWholesaleCustomer(c) && sameRetailerName(c.name, customer.name))
               ? `Pick "${customer.name.trim()}" from the list to make this wholesale bill.`
-              : `"${customer.name.trim()}" isn't in Customers. Wholesale bills are only for saved customers: add them in Customers first, then pick them here.`
+              : customers.some((c) => isRetailCustomer(c) && sameRetailerName(c.name, customer.name))
+                ? `"${customer.name.trim()}" is a Retail customer. Wholesale bills are only for Wholesale customers: add them in Customers first, then pick them here.`
+                : `"${customer.name.trim()}" isn't in Customers. Wholesale bills are only for saved customers: add them in Customers first, then pick them here.`
       : retailerNameError(customer.name) ??
       // Walk-in sales were removed: every bill needs a real customer
       (!customer.id && isWalkInCustomer(customer)
