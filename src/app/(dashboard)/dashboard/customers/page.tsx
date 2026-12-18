@@ -3,7 +3,7 @@
 import { isValidGstin } from "@/lib/shopDetails";
 import {  useState, useEffect , useCallback } from "react";
 import Link from "next/link";
-import { db } from '@/lib/db';
+import { db, fetchAllRows } from '@/lib/db';
 import type { Customer, CustomerKind, Invoice } from "@/types/database";
 import {
   Users,
@@ -40,7 +40,10 @@ interface CustomerWithTotals extends Customer {
 async function customerReturnsBy(customerIds: string[]): Promise<Record<string, { total: number; settled: number; refunded: number }>> {
   const out: Record<string, { total: number; settled: number; refunded: number }> = {};
   if (customerIds.length === 0) return out;
-  const { data, error } = await db.from("sales_returns").select("customer_id, total_amount, applied_to_due, refund_amount").in("customer_id", customerIds);
+  // Every return, page by page (a plain select stops at 1,000 rows)
+  const { data, error } = await fetchAllRows<{ customer_id: string; total_amount: number; applied_to_due: number; refund_amount: number }>(() =>
+    db.from("sales_returns").select("id, customer_id, total_amount, applied_to_due, refund_amount").in("customer_id", customerIds).order("id")
+  );
   if (error) return out; // returns not set up yet
   for (const r of (data ?? []) as { customer_id: string; total_amount: number; applied_to_due: number; refund_amount: number }[]) {
     const e = out[r.customer_id] ?? { total: 0, settled: 0, refunded: 0 };
@@ -163,10 +166,14 @@ export default function CustomersPage() {
 
       // Fetch invoices only for the current page of customers to calculate balances
       const customerIds = customersList.map(c => c.id);
-      const { data: invData, error: invErr } = await db.from("invoices")
-        .select("customer_id, total_amount, amount_paid, amount_due, status")
-        .in("customer_id", customerIds)
-        .not("status", "in", "(draft,cancelled)");
+      // Every bill of these customers, page by page (a plain select stops at 1,000 rows)
+      const { data: invData, error: invErr } = await fetchAllRows<Invoice>(() =>
+        db.from("invoices")
+          .select("id, customer_id, total_amount, amount_paid, amount_due, status")
+          .in("customer_id", customerIds)
+          .not("status", "in", "(draft,cancelled)")
+          .order("id")
+      );
 
       if (invErr) throw new Error(invErr.message);
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { isLowStock } from "@/lib/stockPrint";
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { db, fetchAllRows } from "@/lib/db";
@@ -275,10 +276,8 @@ export default function ReportsPage() {
   );
 
   // Low Stock Items
-  const lowStockProducts = products.filter(
-    (p) =>
-      Number(p.stock_quantity) <= Number(p.min_stock_level)
-  );
+  // Active products only: archived ones are no longer stocked
+  const lowStockProducts = products.filter(isLowStock);
 
   return (
     <div className="space-y-6">

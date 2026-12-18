@@ -16,8 +16,9 @@ export interface PrintableProduct {
   is_active: boolean;
 }
 
-/** The rule the Stock page uses: at or below the minimum level is low. */
-export function isLowStock(p: Pick<PrintableProduct, "stock_quantity" | "min_stock_level">): boolean {
+/** The rule the Stock page uses: an active product at or below its minimum level is low. Archived products never are. */
+export function isLowStock(p: Pick<PrintableProduct, "stock_quantity" | "min_stock_level"> & { is_active?: boolean | null }): boolean {
+  if (p.is_active === false) return false;
   return Number(p.stock_quantity) <= Number(p.min_stock_level);
 }
 

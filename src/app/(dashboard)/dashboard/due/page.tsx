@@ -56,7 +56,7 @@ export default function DueManagementPage() {
             .order("created_at", { ascending: false })
             .order("id")
         ),
-        db.from("customers").select("*").order("name"),
+        fetchAllRows<Customer>(() => db.from("customers").select("*").order("name").order("id")),
       ]);
 
     if (invErr) {

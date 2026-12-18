@@ -169,6 +169,9 @@ export default async function DashboardPage() {
 
   const totalProducts = products?.length || 0;
   let currentStock = 0;
+  let productsInStock = 0;
+  // Quantities in different units (pcs, kg, litres) can't be added up
+  const stockUnits = new Set<string>();
   let lowStockCount = 0;
   const lowStockProducts: Product[] = [];
 
@@ -177,6 +180,8 @@ export default async function DashboardPage() {
     const minStock = Number(prod.min_stock_level);
 
     currentStock += stock;
+    stockUnits.add((prod.unit_of_measure || "pcs").trim().toLowerCase());
+    if (stock > 0) productsInStock++;
 
     if (stock <= minStock) {
       lowStockCount++;
@@ -235,8 +240,11 @@ export default async function DashboardPage() {
       iconColor: "text-fuchsia-600 dark:text-fuchsia-400",
     },
     {
-      label: "Current Stock",
-      value: currentStock.toString(),
+      label: stockUnits.size > 1 ? "Products in Stock" : "Current Stock",
+      value:
+        stockUnits.size > 1
+          ? productsInStock.toString()
+          : `${Math.round(currentStock * 100) / 100}${stockUnits.size === 1 ? ` ${[...stockUnits][0]}` : ""}`,
       icon: Box,
       iconBg: "bg-cyan-100 dark:bg-cyan-900/30",
       iconColor: "text-cyan-600 dark:text-cyan-400",
