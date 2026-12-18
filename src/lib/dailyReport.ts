@@ -63,8 +63,21 @@ export interface ReportInvoiceItem {
   invoice_id: string;
   product_id: string | null;
   quantity: number;
+  /** cost per unit saved when the line was billed (null on lines billed before it was saved) */
+  unit_cost?: number | null;
   product: { cost_price: number | null } | null;
 }
+
+/** A returned quantity of a bill line, with that line's cost per unit */
+export interface ReportReturnItem {
+  return_id: string;
+  quantity: number;
+  unit_cost: number | null;
+}
+
+/** Cost per unit of a bill line: as saved when billed, else the product's current cost price */
+export const lineUnitCost = (it: { unit_cost?: number | null; product?: { cost_price: number | null } | null }) =>
+  it.unit_cost != null ? Number(it.unit_cost) : it.product?.cost_price != null ? Number(it.product.cost_price) : null;
 
 export interface ReportStockMovement {
   id: string;
@@ -135,6 +148,8 @@ export interface DailyReportSource {
   /** Returns up to the report date (empty before the returns migration) */
   salesReturns?: ReportReturn[];
   purchaseReturns?: ReportReturn[];
+  /** Lines of the sales returns made on the report date, with their cost per unit */
+  salesReturnItems?: ReportReturnItem[];
   /** Customer payment id → share of it that is GST */
   gstShare: Map<string, number>;
   /** Supplier payment id → share of it that is GST */
@@ -346,7 +361,11 @@ export interface DailyReport {
     /** Sales of the day before GST */
     salesExGst: number;
     /** Cost of the goods sold on the day, at the products' current purchase prices */
+    /** value (before GST) of goods brought back on the day */
+    returnsExGst: number;
     costOfGoods: number;
+    /** cost of the goods brought back on the day */
+    returnedCost: number;
     /** Invoice lines with no product (custom lines) have no cost */
     linesWithoutCost: number;
     grossProfit: number;
@@ -675,10 +694,19 @@ export function buildDailyReport(
   );
   const salesExGst = sum(daySales.map((i) => i.total_amount - i.tax_amount));
   const dayItems = src.invoiceItems.filter((it) => daySaleIds.has(it.invoice_id));
+  // Cost of what was sold: each line's cost when it was billed (older lines: today's cost price)
   const costOfGoods = sum(
-    dayItems.map((it) => (it.product_id ? Number(it.quantity) * Number(it.product?.cost_price ?? 0) : 0))
+    dayItems.map((it) => (it.product_id ? Number(it.quantity) * (lineUnitCost(it) ?? 0) : 0))
   );
-  const linesWithoutCost = dayItems.filter((it) => !it.product_id || !Number(it.product?.cost_price)).length;
+  const linesWithoutCost = dayItems.filter((it) => !it.product_id || !lineUnitCost(it)).length;
+  // Goods brought back today: their value leaves sales and their cost leaves the cost of goods
+  const dayReturnIds = new Set((src.salesReturns ?? []).filter((r) => r.return_date === date).map((r) => r.id));
+  const returnsExGst = sum(
+    (src.salesReturns ?? []).filter((r) => dayReturnIds.has(r.id)).map((r) => r.total_amount - r.tax_amount)
+  );
+  const returnedCost = sum(
+    (src.salesReturnItems ?? []).filter((it) => dayReturnIds.has(it.return_id)).map((it) => it.quantity * (it.unit_cost ?? 0))
+  );
 
   const invoiceNumber = new Map(src.invoices.map((i) => [i.id, i.invoice_number]));
   const billNumber = new Map(src.bills.map((b) => [b.id, b.bill_number ?? "(no number)"]));
@@ -786,9 +814,11 @@ export function buildDailyReport(
     profit: {
       cash,
       salesExGst,
+      returnsExGst,
       costOfGoods,
+      returnedCost,
       linesWithoutCost,
-      grossProfit: round2(salesExGst - costOfGoods),
+      grossProfit: round2(salesExGst - returnsExGst - (costOfGoods - returnedCost)),
     },
   };
 }
@@ -872,6 +902,33 @@ export async function loadDailyReportSource(date: string, timeZone = APP_TIME_ZO
       q.select("id, return_number, bill_id, supplier_id, return_date, total_amount, tax_amount, applied_to_due, refund_amount").lte("return_date", date)
     ).catch(() => [] as RawReturn[]),
   ]);
+
+  // Lines of the day's sales returns, with the cost per unit of the bill line they came from
+  type RawReturnItem = { return_id: string; invoice_item_id: string | null; quantity: number };
+  type RawItemCost = { id: string; unit_cost: number | null; product: { cost_price: number | null } | null };
+  const dayReturnIds = salesReturnRows.filter((r) => r.return_date === date).map((r) => r.id);
+  const returnItemRows = (await Promise.all(
+    chunks(dayReturnIds).map((ids) =>
+      loadAll<RawReturnItem>("sales_return_items", "id", true, (q) =>
+        q.select("id, return_id, invoice_item_id, quantity").in("return_id", ids)
+      ).catch(() => [] as RawReturnItem[])
+    )
+  )).flat();
+  const returnedLineIds = [...new Set(returnItemRows.map((r) => r.invoice_item_id).filter((x): x is string => !!x))];
+  const returnedLineCost = new Map(
+    (await Promise.all(
+      chunks(returnedLineIds).map((ids) =>
+        loadAll<RawItemCost>("invoice_items", "id", true, (q) =>
+          q.select("id, unit_cost, product:products(cost_price)").in("id", ids)
+        )
+      )
+    )).flat().map((it) => [it.id, lineUnitCost(it)])
+  );
+  const salesReturnItems: ReportReturnItem[] = returnItemRows.map((r) => ({
+    return_id: r.return_id,
+    quantity: num(r.quantity),
+    unit_cost: r.invoice_item_id ? returnedLineCost.get(r.invoice_item_id) ?? null : null,
+  }));
   const toReturn = (r: RawReturn): ReportReturn => ({
     id: r.id, return_number: r.return_number, doc_id: (r.invoice_id ?? r.bill_id) as string,
     party_id: (r.customer_id ?? r.supplier_id) ?? null, return_date: r.return_date,
@@ -902,7 +959,7 @@ export async function loadDailyReportSource(date: string, timeZone = APP_TIME_ZO
   const itemPages = await Promise.all(
     chunks(dayInvoiceIds).map((ids) =>
       loadAll<ReportInvoiceItem>("invoice_items", "id", true, (q) =>
-        q.select("id, invoice_id, product_id, quantity, product:products(cost_price)").in("invoice_id", ids)
+        q.select("id, invoice_id, product_id, quantity, unit_cost, product:products(cost_price)").in("invoice_id", ids)
       )
     )
   );
@@ -946,6 +1003,7 @@ export async function loadDailyReportSource(date: string, timeZone = APP_TIME_ZO
     supplierPayments: supplierPayments.map((p) => ({ ...p, amount: num(p.amount) })),
     supplierRefunds: supplierRefunds.map((r) => ({ ...r, amount: num(r.amount) })),
     salesReturns: salesReturnRows.map(toReturn),
+    salesReturnItems,
     purchaseReturns: purchaseReturnRows.map(toReturn),
     stockMovements: stockMovements.map((m) => ({
       ...m,
