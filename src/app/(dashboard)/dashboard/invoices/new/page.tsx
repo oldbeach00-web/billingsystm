@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { db, fetchAllRows } from "@/lib/db";
 import type { Customer, Product } from "@/types/database";
 import {
@@ -43,6 +44,7 @@ import {
   isWalkInCustomer,
 } from "@/lib/walkIn";
 import {
+  sameRetailerName,
   ambiguousSavedRetailer,
   matchSavedRetailer,
   normalizePhone,
@@ -619,6 +621,20 @@ export default function NewInvoicePage() {
         )
         .slice(0, 50);
 
+  // Wholesale bills: saved customers only, searched by name or phone
+  const wholesaleSearch = customer.name.trim().toLowerCase();
+  const wholesaleSearchDigits = normalizePhone(customer.name);
+  const wholesaleChoices = customers
+    .filter(
+      (c) =>
+        !isWalkInCustomer(c) &&
+        (wholesaleSearch === "" ||
+          c.name.toLowerCase().includes(wholesaleSearch) ||
+          (wholesaleSearchDigits.length >= 3 && normalizePhone(c.phone).includes(wholesaleSearchDigits)) ||
+          (c.phone || "").includes(customer.name.trim()))
+    )
+    .slice(0, 50);
+
   // Phone the picked retailer already has on record ("" when none yet)
   const savedPhoneOfPicked = customer.id
     ? (customers.find((c) => c.id === customer.id)?.phone || "").trim()
@@ -628,8 +644,8 @@ export default function NewInvoicePage() {
     setCustomer((prev) => ({
       id: c.id,
       name: c.name,
-      // Keep a phone typed before picking when the record has none
-      phone: c.phone || prev.phone || "",
+      // Retail: keep a phone typed before picking when the record has none
+      phone: c.phone || (priceType === "retail" ? prev.phone : "") || "",
       billing_address: c.billing_address || "",
       state: c.state || "",
     }));
@@ -782,9 +798,25 @@ export default function NewInvoicePage() {
   ) => {
     if (isSaving) return;
 
+    const isWholesale = priceType === "wholesale";
+    // A wholesale bill needs a customer already saved under Customers
+    const savedWholesaleCustomer =
+      isWholesale && customer.id
+        ? customers.some((c) => c.id === customer.id && !isWalkInCustomer(c))
+        : false;
+
     // ── Retailer details: name required, phone optional (10 digits) ──
-    const nameProblem =
-      retailerNameError(customer.name) ??
+    const nameProblem = isWholesale
+      ? savedWholesaleCustomer
+        ? null
+        : customer.id
+          ? "This customer is no longer in Customers. Pick a saved customer for this wholesale bill."
+          : !customer.name.trim()
+            ? "Pick a saved customer for this wholesale bill."
+            : customers.some((c) => !isWalkInCustomer(c) && sameRetailerName(c.name, customer.name))
+              ? `Pick "${customer.name.trim()}" from the list to make this wholesale bill.`
+              : `"${customer.name.trim()}" isn't in Customers. Wholesale bills are only for saved customers: add them in Customers first, then pick them here.`
+      : retailerNameError(customer.name) ??
       // Walk-in sales were removed: every bill needs a real customer
       (!customer.id && isWalkInCustomer(customer)
         ? `Enter the retailer's own name (not "${WALK_IN_NAME}").`
@@ -799,7 +831,7 @@ export default function NewInvoicePage() {
         : null);
     // A picked retailer's phone on record isn't checked again
     const phoneProblem =
-      customer.id && savedPhoneOfPicked ? null : phoneError(customer.phone);
+      isWholesale || (customer.id && savedPhoneOfPicked) ? null : phoneError(customer.phone);
 
     if (nameProblem || phoneProblem) {
       setCustomerErrors({
@@ -921,7 +953,7 @@ export default function NewInvoicePage() {
 
       // A typed name that is already a saved retailer uses that record
       // instead of adding the same shop twice
-      if (!customerId) {
+      if (!customerId && !isWholesale) {
         const existing = matchSavedRetailer(
           customers.filter((c) => !isWalkInCustomer(c)),
           retailerName,
@@ -942,7 +974,7 @@ export default function NewInvoicePage() {
       }
 
       // Phone typed for a saved retailer who has none on record yet
-      if (customerId && retailerPhone) {
+      if (customerId && retailerPhone && !isWholesale) {
         const rec = customers.find((c) => c.id === customerId);
         if (rec && !(rec.phone || "").trim()) {
           const { error: phoneErr } = await db
@@ -959,6 +991,10 @@ export default function NewInvoicePage() {
             list.map((c) => (c.id === recId ? { ...c, phone: retailerPhone } : c))
           );
         }
+      }
+
+      if (!customerId && isWholesale) {
+        throw new Error("Pick a saved customer for this wholesale bill.");
       }
 
       if (!customerId) {
@@ -1250,7 +1286,7 @@ export default function NewInvoicePage() {
             <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
-                  Customer / Retailer
+                  {priceType === "wholesale" ? "Customer" : "Customer / Retailer"}
                 </h3>
                 <div className="flex items-center gap-2" data-price-type={priceType}>
                   <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Bill type</span>
@@ -1279,6 +1315,144 @@ export default function NewInvoicePage() {
                 </div>
               </div>
 
+              {priceType === "wholesale" ? (
+                <div className="space-y-3" data-wholesale-customer>
+                  {customer.id ? (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-medium text-gray-900 dark:text-white">
+                          {customer.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={clearCustomer}
+                          className="text-gray-400 hover:text-red-500"
+                          title="Choose another customer"
+                          aria-label="Choose another customer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {[
+                          ["Name", customer.name],
+                          ["Phone", customer.phone || "No phone"],
+                        ].map(([label, value]) => (
+                          <div key={label}>
+                            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                              {label}
+                            </label>
+                            <input
+                              value={value}
+                              readOnly
+                              className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
+                            />
+                          </div>
+                        ))}
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                            Address
+                          </label>
+                          <input
+                            value={customer.billing_address}
+                            readOnly
+                            placeholder="No address saved"
+                            className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                            State (for GST)
+                          </label>
+                          <input
+                            value={customer.state || "Not set (same state as shop)"}
+                            readOnly
+                            className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div ref={customerRef} className="relative">
+                      <label
+                        htmlFor="wholesale-customer"
+                        className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+                      >
+                        Customer <span className="text-red-500">*</span>
+                      </label>
+                      <div className="relative">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                        <input
+                          id="wholesale-customer"
+                          ref={retailerNameRef}
+                          value={customer.name}
+                          onChange={(e) => {
+                            const name = e.target.value;
+                            setCustomer((c) => ({ ...c, name }));
+                            setShowCustomerDropdown(true);
+                            if (customerErrors.name) {
+                              setCustomerErrors((er) => ({ ...er, name: undefined }));
+                            }
+                          }}
+                          onFocus={() => setShowCustomerDropdown(true)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") setShowCustomerDropdown(false);
+                          }}
+                          aria-required="true"
+                          aria-invalid={!!customerErrors.name}
+                          aria-describedby={customerErrors.name ? "wholesale-customer-error" : "wholesale-customer-hint"}
+                          autoComplete="off"
+                          className={cn(
+                            "w-full pl-9 pr-4 py-2 border rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2",
+                            customerErrors.name
+                              ? "border-red-500 focus:ring-red-500"
+                              : "border-gray-300 dark:border-gray-600 focus:ring-indigo-500"
+                          )}
+                          placeholder="Search saved customer by name or phone..."
+                        />
+                      </div>
+
+                      {customerErrors.name ? (
+                        <p id="wholesale-customer-error" role="alert" className="mt-1 text-xs text-red-600">
+                          {customerErrors.name}
+                        </p>
+                      ) : (
+                        <p id="wholesale-customer-hint" className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                          Wholesale bills are only for customers already added in{" "}
+                          <Link href="/dashboard/customers" className="text-indigo-600 dark:text-indigo-400 underline">
+                            Customers
+                          </Link>
+                          .
+                        </p>
+                      )}
+
+                      {showCustomerDropdown && (
+                        <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-20 max-h-60 overflow-y-auto">
+                          {wholesaleChoices.length > 0 ? (
+                            wholesaleChoices.map((c) => (
+                              <button
+                                key={c.id}
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => selectExistingCustomer(c)}
+                                className="w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                              >
+                                <p className="text-sm font-medium text-gray-900 dark:text-white">{c.name}</p>
+                                <p className="text-xs text-gray-500 dark:text-gray-400">{c.phone || "No phone"}</p>
+                              </button>
+                            ))
+                          ) : (
+                            <div className="px-4 py-3 text-sm text-gray-500 dark:text-gray-400">
+                              No saved customers found. Add the customer in Customers first.
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
               <div className="space-y-3" data-retailer-details>
                 {customer.id && (
                   <div className="flex items-center justify-between gap-2 rounded-lg bg-indigo-50 dark:bg-indigo-900/20 px-3 py-2">
@@ -1485,6 +1659,7 @@ export default function NewInvoicePage() {
                   </div>
                 </div>
               </div>
+              )}
             </div>
 
             {/* Line Items */}
