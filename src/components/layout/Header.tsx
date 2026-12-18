@@ -127,6 +127,13 @@ export function Header({
   const handleLogout = async () => {
     setIsLoggingOut(true);
 
+    // An unsaved bill (customer, phone, items) stays in this browser otherwise
+    try {
+      localStorage.removeItem("new_invoice_draft_v1");
+    } catch {
+      // storage may be blocked; nothing to clear then
+    }
+
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {

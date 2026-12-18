@@ -17,7 +17,12 @@ export function getExpectedPassword(): string {
  * either one invalidates every existing session.
  */
 async function getSigningKey(): Promise<CryptoKey> {
-  const secret = `${process.env.SESSION_SECRET ?? ""}::${getExpectedPassword()}`;
+  // Without SESSION_SECRET anyone who knows the password could forge a session.
+  const sessionSecret = process.env.SESSION_SECRET ?? "";
+  if (!sessionSecret) {
+    throw new Error("SESSION_SECRET environment variable is missing.");
+  }
+  const secret = `${sessionSecret}::${getExpectedPassword()}`;
   return crypto.subtle.importKey(
     "raw",
     encoder.encode(secret),

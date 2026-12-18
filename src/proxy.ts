@@ -42,14 +42,17 @@ async function refreshSupabaseSession(request: NextRequest): Promise<NextRespons
   return response;
 }
 
+const STATIC_FILE = /\.(?:svg|png|jpe?g|gif|webp|ico|css|js|map|txt|xml|json|webmanifest|woff2?|ttf|otf)$/i;
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Static assets and internal next requests pass through
+  // Static assets and internal next requests pass through (only known file types,
+  // so a page address with a dot in it still needs a login)
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/api/auth") ||
-    pathname.includes(".")
+    STATIC_FILE.test(pathname)
   ) {
     return NextResponse.next();
   }
