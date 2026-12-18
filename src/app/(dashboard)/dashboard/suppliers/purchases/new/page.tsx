@@ -9,6 +9,7 @@ import { matchesProductSearch, productForCode } from "@/lib/barcode";
 import { GstRateInput } from "@/components/GstRateInput";
 import { DiscountInput } from "@/components/DiscountInput";
 import {
+  APP_TIME_ZONE,
   clampNumber,
   type DiscountType,
   lineNet,
@@ -79,6 +80,8 @@ interface PaymentRow {
   account_id: string;
   amount: string;
   reference: string;
+  /** Day the money was paid (shop's time zone); defaults to today */
+  paid_on: string;
 }
 
 let keySeq = 0;
@@ -227,6 +230,7 @@ function NewPurchaseInvoice() {
         account_id: initialAccountId(accounts, "cash"),
         amount: ps.length === 0 && totals.total > 0 ? String(totals.total) : "",
         reference: "",
+        paid_on: localDateString(new Date(), APP_TIME_ZONE),
       },
     ]);
   const setPayment = (key: string, patch: Partial<PaymentRow>) =>
@@ -253,6 +257,8 @@ function NewPurchaseInvoice() {
     if (dueDate && dueDate < billDate) return "The due date cannot be before the invoice date.";
     for (const p of payments) {
       if (!(num(p.amount) > 0)) return "Enter an amount for each payment (or remove it).";
+      if (!p.paid_on) return "Enter the date each payment was made.";
+      if (p.paid_on > localDateString(new Date(), APP_TIME_ZONE)) return "A payment date can't be in the future.";
       const accErr = accountProblem(accounts, p.mode, p.account_id);
       if (accErr) return accErr;
     }
@@ -292,6 +298,7 @@ function NewPurchaseInvoice() {
         account_id: p.account_id,
         amount: round2(num(p.amount)),
         reference: p.reference.trim() || null,
+        date: p.paid_on,
       })),
       p_overall_discount_type: overallType,
       p_overall_discount_value: round2(overallValue),
@@ -509,9 +516,14 @@ function NewPurchaseInvoice() {
                       <input type="number" min="0.01" step="0.01" value={p.amount} onChange={(e) => setPayment(p.key, { amount: e.target.value })} className={cn(inputClass, "text-right")} aria-label="Payment amount" />
                     </Field>
                   </div>
-                  <Field label="Reference (UPI ref / cheque no.)">
-                    <input value={p.reference} onChange={(e) => setPayment(p.key, { reference: e.target.value })} className={inputClass} aria-label="Payment reference" />
-                  </Field>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Field label="Paid on">
+                      <input type="date" value={p.paid_on} max={localDateString(new Date(), APP_TIME_ZONE)} onChange={(e) => setPayment(p.key, { paid_on: e.target.value })} className={inputClass} aria-label="Payment date" />
+                    </Field>
+                    <Field label="Reference (UPI ref / cheque no.)">
+                      <input value={p.reference} onChange={(e) => setPayment(p.key, { reference: e.target.value })} className={inputClass} aria-label="Payment reference" />
+                    </Field>
+                  </div>
                 </div>
               ))}
             </div>

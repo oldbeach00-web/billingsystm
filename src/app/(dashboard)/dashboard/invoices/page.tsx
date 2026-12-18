@@ -289,12 +289,24 @@ export default function InvoicesPage() {
 
     const paid = Number(inv.amount_paid || 0);
     let refund = false;
+    let refundMethod: "cash" | "upi" | null = null;
 
     if (paid > 0) {
       refund = window.confirm(
         `This invoice has ${formatCurrency(paid)} paid. Cancelling will mark those payments as REFUNDED.\n\nHave you refunded the customer?`
       );
       if (!refund) return;
+      const how = window.prompt(
+        `How did you give the ${formatCurrency(paid)} back? Type cash or upi.`,
+        "cash"
+      );
+      if (how === null) return;
+      const method = how.trim().toLowerCase();
+      if (method !== "cash" && method !== "upi") {
+        alert("Type cash or upi to say how the money was given back.");
+        return;
+      }
+      refundMethod = method;
     }
 
     setCancellingId(inv.id);
@@ -304,6 +316,7 @@ export default function InvoicesPage() {
         p_invoice_id: inv.id,
         p_reason: reason.trim(),
         p_refund_payments: refund,
+        p_refund_method: refundMethod,
       });
 
       if (rpcErr) {
