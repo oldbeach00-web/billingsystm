@@ -1,22 +1,22 @@
 import { formatDate } from "@/lib/utils";
-import { amountInWords, splitGst } from "@/lib/billing";
-import type { Customer, Invoice, InvoiceItem, Product } from "@/types/database";
-import type { ShopDetails } from "@/components/invoices/A4InvoicePrint";
-
-type PrintItem = InvoiceItem & { product?: Product };
+import { amountInWords } from "@/lib/billing";
+import { gstRateText, type BreakdownTotals } from "@/lib/invoiceBreakdown";
+import type { Customer, Invoice } from "@/types/database";
+import type { PrintBlock, ShopDetails } from "@/components/invoices/A4InvoicePrint";
 
 interface A5InvoiceSheetsProps {
   invoice: Invoice & { customer?: Customer };
   shopDetails: ShopDetails;
-  pages: PrintItem[][];
-  itemsPerPage: number;
-  lineDiscount: (item: PrintItem) => number;
+  /** item blocks per sheet */
+  pages: PrintBlock[][];
+  totals: BreakdownTotals;
+  /** prices include GST (bills from 2026-12-19) */
+  inclusive: boolean;
   /** Sales returns against this invoice: part that settled the bill, total, note numbers */
   returnInfo?: { settled: number; total: number; numbers: string[] };
 }
 
-// Plain amounts like the shop's printed estimates ("425.00"), no ₹ sign, so
-// all seven columns stay readable at A5 width
+// Plain amounts like the shop's printed estimates ("425.00"), no ₹ sign
 const amt = (n: number) =>
   Number(n || 0).toLocaleString("en-IN", {
     minimumFractionDigits: 2,
@@ -48,7 +48,12 @@ const A5_CSS = `
 .a5-tag { margin-top: 1mm; font-size: 8pt; font-weight: 700; color: #b91c1c; text-transform: uppercase; }
 table.a5-items { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 1mm; }
 table.a5-items th { font-weight: 700; padding: 1.2mm 1mm; border-bottom: 0.3mm solid #111; white-space: nowrap; }
-table.a5-items td { height: 5.2mm; padding: 0 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.a5-items td { height: 4.3mm; padding: 0 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.a5-items tbody { border-bottom: 0.2mm solid #bbb; }
+table.a5-items tbody:last-child { border-bottom: none; }
+table.a5-items td.a5-sub { padding-left: 4mm; color: #333; }
+table.a5-items tr.a5-off td { color: #b91c1c; }
+table.a5-items tr.a5-itot td { font-weight: 700; }
 .a5-r { text-align: right; }
 .a5-c { text-align: center; }
 .a5-spacer { flex: 1; }
@@ -74,8 +79,8 @@ export function A5InvoiceSheets({
   invoice,
   shopDetails,
   pages,
-  itemsPerPage,
-  lineDiscount,
+  totals,
+  inclusive,
   returnInfo,
 }: A5InvoiceSheetsProps) {
   const status = invoice.status || "due";
@@ -88,10 +93,8 @@ export function A5InvoiceSheets({
   const balanceAmt = isCancelled
     ? 0
     : Number(invoice.amount_due ?? Math.max(0, totalAmt - paidAmt));
-  const discountAmt = Number(invoice.discount_amount || 0);
-  const gstTotal = Number(invoice.tax_amount || 0);
-  const hasGst = gstTotal > 0;
-  const gst = splitGst(gstTotal, invoice.supply_type);
+  const hasGst = totals.gst > 0;
+  const inter = invoice.supply_type === "inter";
 
   return (
     <div className="a5-sheets">
@@ -99,7 +102,6 @@ export function A5InvoiceSheets({
 
       {pages.map((pageItems, pageIdx) => {
         const isLastPage = pageIdx === pages.length - 1;
-        const firstSlNo = pageIdx * itemsPerPage + 1;
 
         return (
           <div key={pageIdx} className="a5-page">
@@ -151,54 +153,68 @@ export function A5InvoiceSheets({
               )}
             </div>
 
-            <table className="a5-items">
+            <table className="a5-items" data-breakdown>
               <colgroup>
                 <col style={{ width: "7mm" }} />
                 <col />
-                <col style={{ width: "13mm" }} />
-                <col style={{ width: "10mm" }} />
-                <col style={{ width: "17mm" }} />
-                <col style={{ width: "15mm" }} />
-                {hasGst && <col style={{ width: "9mm" }} />}
-                <col style={{ width: "19mm" }} />
+                <col style={{ width: "22mm" }} />
               </colgroup>
               <thead>
                 <tr>
                   <th className="a5-c">SL</th>
-                  <th style={{ textAlign: "left" }}>Item</th>
-                  <th className="a5-r">Qty</th>
-                  <th style={{ textAlign: "left" }}>Unit</th>
-                  <th className="a5-r">Rate</th>
-                  <th className="a5-r">Discount</th>
-                  {hasGst && <th className="a5-r">GST</th>}
-                  <th className="a5-r">Total</th>
+                  <th style={{ textAlign: "left" }}>Details</th>
+                  <th className="a5-r">Amount</th>
                 </tr>
               </thead>
-              <tbody>
-                {pageItems.map((item, idx) => {
-                  const discount = lineDiscount(item);
-
-                  return (
-                    <tr key={item.id || idx}>
-                      <td className="a5-c">{firstSlNo + idx}</td>
-                      <td title={item.description}>
-                        {item.description}
-                        {item.hsn_sac ? ` (HSN ${item.hsn_sac})` : ""}
-                      </td>
-                      <td className="a5-r">{qty(item.quantity)}</td>
-                      <td>{(item.product?.unit_of_measure || "").toUpperCase()}</td>
-                      <td className="a5-r">{amt(item.unit_price)}</td>
-                      <td className="a5-r">{discount > 0 ? amt(discount) : ""}</td>
-                      {hasGst && (
-                        <td className="a5-r">
-                          {Number(item.tax_rate) > 0 ? `${Number(item.tax_rate)}%` : ""}
-                        </td>
-                      )}
-                      <td className="a5-r">{amt(item.total_amount)}</td>
+              {pageItems.map((b) => (
+                <tbody key={b.key} data-item={b.description}>
+                  <tr>
+                    <td className="a5-c">{b.sl}</td>
+                    <td title={b.description}>
+                      <b>{b.description}</b>
+                      {b.hsn_sac ? ` (HSN ${b.hsn_sac})` : ""} · Qty {qty(b.quantity)}
+                      {b.unit ? ` ${b.unit.toUpperCase()}` : ""} × {amt(b.unit_price)}
+                    </td>
+                    <td className="a5-r">{amt(b.gross)}</td>
+                  </tr>
+                  {b.lineDiscount > 0 && (
+                    <tr className="a5-off">
+                      <td />
+                      <td className="a5-sub">Discount ({b.discountLabel})</td>
+                      <td className="a5-r">- {amt(b.lineDiscount)}</td>
                     </tr>
-                  );
-                })}
-              </tbody>
+                  )}
+                  {b.overallShare > 0 && (
+                    <tr className="a5-off">
+                      <td />
+                      <td className="a5-sub">Bill discount (share)</td>
+                      <td className="a5-r">- {amt(b.overallShare)}</td>
+                    </tr>
+                  )}
+                  {b.tax_rate > 0 && (
+                    <>
+                      <tr>
+                        <td />
+                        <td className="a5-sub">Taxable value (excl. GST)</td>
+                        <td className="a5-r">{amt(b.taxable)}</td>
+                      </tr>
+                      <tr>
+                        <td />
+                        <td className="a5-sub">
+                          GST {b.tax_rate}% {inclusive ? "included" : "added"} ({gstRateText(b.tax_rate, invoice.supply_type)}
+                          {inter ? "" : `: ${amt(b.cgst)} + ${amt(b.sgst)}`})
+                        </td>
+                        <td className="a5-r">{inclusive ? "" : "+ "}{amt(b.tax)}</td>
+                      </tr>
+                    </>
+                  )}
+                  <tr className="a5-itot">
+                    <td />
+                    <td className="a5-sub">Item total</td>
+                    <td className="a5-r">{amt(b.total)}</td>
+                  </tr>
+                </tbody>
+              ))}
             </table>
 
             <div className="a5-spacer" />
@@ -211,36 +227,42 @@ export function A5InvoiceSheets({
                   <table>
                     <tbody>
                       <tr>
-                        <td>Subtotal :</td>
-                        <td>{amt(invoice.subtotal)}</td>
+                        <td>Subtotal (Qty × Price) :</td>
+                        <td>{amt(totals.subtotal)}</td>
                       </tr>
-                      {discountAmt > 0 && (
+                      {totals.discount > 0 && (
                         <tr>
                           <td>Discount :</td>
-                          <td>- {amt(discountAmt)}</td>
+                          <td>- {amt(totals.discount)}</td>
+                        </tr>
+                      )}
+                      {hasGst && (
+                        <tr>
+                          <td>Taxable value (excl. GST) :</td>
+                          <td>{amt(totals.taxable)}</td>
                         </tr>
                       )}
                       {hasGst &&
-                        (invoice.supply_type === "inter" ? (
+                        (inter ? (
                           <tr>
-                            <td>IGST :</td>
-                            <td>{amt(gst.igst)}</td>
+                            <td>IGST{inclusive ? " (incl.)" : ""} :</td>
+                            <td>{amt(totals.igst)}</td>
                           </tr>
                         ) : (
                           <>
                             <tr>
-                              <td>CGST :</td>
-                              <td>{amt(gst.cgst)}</td>
+                              <td>CGST{inclusive ? " (incl.)" : ""} :</td>
+                              <td>{amt(totals.cgst)}</td>
                             </tr>
                             <tr>
-                              <td>SGST :</td>
-                              <td>{amt(gst.sgst)}</td>
+                              <td>SGST{inclusive ? " (incl.)" : ""} :</td>
+                              <td>{amt(totals.sgst)}</td>
                             </tr>
                           </>
                         ))}
                       <tr className="a5-bill">
-                        <td>Bill Amount :</td>
-                        <td>{amt(totalAmt)}</td>
+                        <td>Final Amount :</td>
+                        <td>{amt(totals.final)}</td>
                       </tr>
                       {returnInfo && returnInfo.total > 0 && (
                         <tr>
@@ -259,7 +281,7 @@ export function A5InvoiceSheets({
                 </div>
 
                 <div className="a5-words">
-                  <b>In words:</b> {amountInWords(totalAmt)}
+                  <b>In words:</b> {amountInWords(totals.final)}
                 </div>
 
                 <div className="a5-foot">

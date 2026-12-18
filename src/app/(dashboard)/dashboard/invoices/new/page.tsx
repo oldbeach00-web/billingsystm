@@ -30,6 +30,7 @@ import {
   lineNet,
   localDateString,
   priceLines,
+  NEW_INVOICES_INCLUDE_GST,
   productGstRate,
   round2,
   splitGst,
@@ -60,7 +61,7 @@ export interface BillLineItem {
   discount_percentage: number;
   /** ₹ off this line when discount_type is "amount" */
   discount_value: number;
-  /** GST % added on top: the product's rate, or chosen for a custom line */
+  /** GST % included in the price: the product's rate, or chosen for a custom line */
   tax_rate: number;
   discount_amount: number;
   /** GST on this line (after the overall discount; filled in pricedLines) */
@@ -144,7 +145,7 @@ function computeLine(
   line: Omit<BillLineItem, "discount_amount" | "total_amount">
 ): BillLineItem {
   const clean = sanitizeLine(line);
-  const amounts = computeLineAmounts(clean);
+  const amounts = computeLineAmounts(clean, 0, "intra", undefined, NEW_INVOICES_INCLUDE_GST);
 
   return {
     ...clean,
@@ -535,13 +536,14 @@ export default function NewInvoicePage() {
   // discount is split across exactly these lines, as the server does.
   const billableLines = lines.filter((l) => l.description.trim());
   const overallDiscount = { type: globalDiscountType, value: globalDiscount };
-  const billablePriced = priceLines(billableLines, overallDiscount, supplyType);
+  // The selling price includes GST: GST is taken out of each line's amount
+  const billablePriced = priceLines(billableLines, overallDiscount, supplyType, NEW_INVOICES_INCLUDE_GST);
   const pricedById = new Map(billableLines.map((l, i) => [l.id, billablePriced[i]]));
 
   const pricedLines: BillLineItem[] = lines.map((l) => {
     const amounts =
       pricedById.get(l.id) ??
-      computeLineAmounts(l, globalDiscountType === "percent" ? globalDiscount : 0, supplyType);
+      computeLineAmounts(l, globalDiscountType === "percent" ? globalDiscount : 0, supplyType, undefined, NEW_INVOICES_INCLUDE_GST);
     return {
       ...l,
       discount_amount: amounts.discount_amount,
@@ -1724,7 +1726,7 @@ export default function NewInvoicePage() {
               <div className="space-y-3 text-sm">
                 <div className="flex justify-between">
                   <span className="text-gray-500 dark:text-gray-400">
-                    Subtotal
+                    Subtotal <span className="text-xs">(prices incl. GST)</span>
                   </span>
 
                   <span className="text-gray-900 dark:text-white font-medium">
@@ -1792,7 +1794,7 @@ export default function NewInvoicePage() {
                   <>
                     <div className="flex justify-between">
                       <span className="text-gray-500 dark:text-gray-400">
-                        Taxable Amount
+                        Taxable value (excl. GST)
                       </span>
                       <span className="text-gray-900 dark:text-white font-medium">
                         {formatCurrency(taxableAmount)}
@@ -1823,7 +1825,7 @@ export default function NewInvoicePage() {
                     )}
                     <div className="flex justify-between">
                       <span className="text-gray-500 dark:text-gray-400">
-                        Total GST
+                        GST included
                       </span>
                       <span className="text-gray-900 dark:text-white font-medium">
                         {formatCurrency(gstAmount)}
@@ -2028,6 +2030,7 @@ export default function NewInvoicePage() {
           }
           taxableAmount={taxableAmount}
           gstAmount={gstAmount}
+          pricesIncludeGst={NEW_INVOICES_INCLUDE_GST}
           supplyType={supplyType}
           grandTotal={grandTotal}
           paidAmount={paidAmount}

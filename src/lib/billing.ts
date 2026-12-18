@@ -6,10 +6,14 @@
  * supabase/migrations/20261215000000_fixed_discounts.sql,
  * which recompute these amounts on the server and are authoritative.
  *
- * GST is "extra": the selling price excludes GST, and GST is added on top of
- * each line after its discounts. Within the shop's state the GST is CGST + SGST
- * at half the rate each, each rounded to paise, so the two halves are always
- * equal; across states it is IGST at the full rate.
+ * Customer bills made from 2026-12-19 on (invoices.prices_include_gst) treat
+ * the selling price as INCLUDING GST (MRP style): after its discounts the line
+ * amount is what the customer pays, and GST is taken out of it
+ * (see public.create_invoice() in 20261219000000_gst_inclusive_prices.sql).
+ * Older bills and all purchase invoices add GST on top of each line after its
+ * discounts. Within the shop's state the GST is CGST + SGST at half the rate
+ * each, each rounded to paise, so the two halves are always equal; across
+ * states it is IGST at the full rate.
  */
 
 /** Rounds to 2 decimals (half away from zero), cancelling float noise first. */
@@ -57,6 +61,39 @@ export function lineDiscountAmount(gross: number, line: Pick<LineInput, "discoun
   return round2(gross * (Number(line.discount_percentage) / 100));
 }
 
+/**
+ * Taxable value and GST of a line amount (after all its discounts).
+ * GST on top: taxable = amount, GST = amount × rate.
+ * Price includes GST: GST = amount × rate / (100 + rate), taxable = amount − GST.
+ * Mirrors private.line_gst() in the database.
+ */
+export function lineGst(
+  amount: number,
+  rate: number,
+  supplyType: SupplyType = "intra",
+  pricesIncludeGst = false
+): { taxable: number; tax: number } {
+  const r = Number(rate) || 0;
+  const a = round2(amount);
+  let tax: number;
+  if (pricesIncludeGst) {
+    tax =
+      supplyType === "inter"
+        ? round2((a * r) / (100 + r))
+        : round2(2 * round2((a * r) / (2 * (100 + r))));
+    return { taxable: round2(a - tax), tax };
+  }
+  tax = supplyType === "inter" ? round2(a * (r / 100)) : round2(2 * round2(a * (r / 200)));
+  return { taxable: a, tax };
+}
+
+/**
+ * New customer bills: the selling price includes GST. Matches
+ * create_invoice() (invoices.prices_include_gst = true). Purchase invoices
+ * still add GST on top.
+ */
+export const NEW_INVOICES_INCLUDE_GST = true;
+
 export interface LineAmounts {
   /** quantity × unit_price */
   gross_amount: number;
@@ -64,13 +101,14 @@ export interface LineAmounts {
   discount_amount: number;
   /** this line's share of the overall (invoice-level) discount */
   overall_discount_share: number;
-  /** gross − line discount − overall discount share (value GST is charged on) */
+  /** value before GST: gross − discounts (GST on top), or that amount less
+   *  the GST inside it (price includes GST) */
   taxable_amount: number;
   /** GST % applied to this line */
   tax_rate: number;
   /** GST on this line: taxable × rate */
   tax_amount: number;
-  /** taxable + GST */
+  /** taxable + GST (with GST-inclusive prices: gross − all discounts) */
   total_amount: number;
 }
 
@@ -83,7 +121,8 @@ export function computeLineAmounts(
   line: LineInput,
   overallDiscountPct = 0,
   supplyType: SupplyType = "intra",
-  overallShare?: number
+  overallShare?: number,
+  pricesIncludeGst = false
 ): LineAmounts {
   const gross_amount = round2(line.quantity * line.unit_price);
   const discount_amount = lineDiscountAmount(gross_amount, line);
@@ -92,13 +131,14 @@ export function computeLineAmounts(
     overallShare !== undefined
       ? round2(clampNumber(overallShare, 0, net))
       : round2(net * (overallDiscountPct / 100));
-  const taxable_amount = round2(net - overall_discount_share);
   const tax_rate = Number(line.tax_rate) || 0;
-  // CGST = SGST = taxable × rate/2, each rounded; IGST = taxable × rate
-  const tax_amount =
-    supplyType === "inter"
-      ? round2(taxable_amount * (tax_rate / 100))
-      : round2(2 * round2(taxable_amount * (tax_rate / 200)));
+  // CGST = SGST = half the GST, each rounded; IGST = the full GST
+  const { taxable: taxable_amount, tax: tax_amount } = lineGst(
+    round2(net - overall_discount_share),
+    tax_rate,
+    supplyType,
+    pricesIncludeGst
+  );
   const total_amount = round2(taxable_amount + tax_amount);
 
   return {
@@ -160,13 +200,14 @@ export function lineNet(line: LineInput): number {
 export function priceLines(
   lines: LineInput[],
   overall: OverallDiscount,
-  supplyType: SupplyType = "intra"
+  supplyType: SupplyType = "intra",
+  pricesIncludeGst = false
 ): LineAmounts[] {
   if (overall.type === "amount") {
     const shares = allocateDiscount(lines.map(lineNet), overall.value);
-    return lines.map((l, i) => computeLineAmounts(l, 0, supplyType, shares[i]));
+    return lines.map((l, i) => computeLineAmounts(l, 0, supplyType, shares[i], pricesIncludeGst));
   }
-  return lines.map((l) => computeLineAmounts(l, overall.value, supplyType));
+  return lines.map((l) => computeLineAmounts(l, overall.value, supplyType, undefined, pricesIncludeGst));
 }
 
 export interface InvoiceTotals {
@@ -174,7 +215,8 @@ export interface InvoiceTotals {
   subtotal: number;
   /** total overall discount */
   discount_amount: number;
-  /** value GST is charged on (subtotal − overall discount) */
+  /** value before GST (GST on top: subtotal − overall discount;
+   *  price includes GST: total − GST) */
   taxable_amount: number;
   /** total GST */
   tax_amount: number;

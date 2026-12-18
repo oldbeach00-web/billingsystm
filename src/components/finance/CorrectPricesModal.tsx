@@ -64,7 +64,7 @@ export function CorrectPricesModal({
 }) {
   // overall: "percent" → each corrected line gets pct of its value;
   // "amount" → each corrected line keeps its ₹ share (as the database does)
-  const [doc, setDoc] = useState<{ total: number; tax: number; paid: number; supply: SupplyType; pct: number; overall: DiscountType } | null>(null);
+  const [doc, setDoc] = useState<{ total: number; tax: number; paid: number; supply: SupplyType; pct: number; overall: DiscountType; inclusive?: boolean } | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [edits, setEdits] = useState<Record<string, Edit>>({});
   const [refundMode, setRefundMode] = useState<PaymentMode>("cash");
@@ -79,17 +79,20 @@ export function CorrectPricesModal({
     (async () => {
       if (kind === "sales") {
         const [{ data: inv, error: e1 }, { data: items, error: e2 }] = await Promise.all([
-          db.from("invoices").select("total_amount, tax_amount, amount_paid, supply_type, subtotal, discount_amount, overall_discount_type, overall_discount_value").eq("id", docId).single(),
+          db.from("invoices").select("total_amount, tax_amount, amount_paid, supply_type, subtotal, discount_amount, overall_discount_type, overall_discount_value, prices_include_gst").eq("id", docId).single(),
           db.from("invoice_items").select("id, description, quantity, unit_price, discount_type, discount_percentage, discount_amount, tax_rate, tax_amount, total_amount, product:products(unit_of_measure)").eq("invoice_id", docId).order("created_at").order("id"),
         ]);
         if (cancelled) return;
         if (e1 || e2 || !inv) return setError((e1 || e2)?.message || "Could not load the invoice.");
-        const i = inv as { total_amount: number; tax_amount: number; amount_paid: number; supply_type: string | null; subtotal: number; discount_amount: number; overall_discount_type: string | null; overall_discount_value: number | null };
+        const i = inv as { total_amount: number; tax_amount: number; amount_paid: number; supply_type: string | null; subtotal: number; discount_amount: number; overall_discount_type: string | null; overall_discount_value: number | null; prices_include_gst: boolean | null };
+        // bills from 2026-12-19 on: the price includes GST
+        const inclusive = Boolean(i.prices_include_gst);
         const overall: DiscountType = i.overall_discount_type === "amount" ? "amount" : "percent";
         setDoc({
           total: Number(i.total_amount), tax: Number(i.tax_amount || 0), paid: Number(i.amount_paid),
           supply: i.supply_type === "inter" ? "inter" : "intra",
           overall,
+          inclusive,
           // the % entered on the bill; older bills: worked out from the amounts
           pct:
             overall === "percent" && i.overall_discount_value !== null && i.overall_discount_value !== undefined
@@ -106,7 +109,9 @@ export function CorrectPricesModal({
               id: x.id, description: x.description, quantity: Number(x.quantity), unit: x.product?.unit_of_measure ?? null,
               price: Number(x.unit_price), dtype,
               disc: dtype === "amount" ? Number(x.discount_amount || 0) : Number(x.discount_percentage || 0),
-              share: round2(net - (Number(x.total_amount) - Number(x.tax_amount || 0))),
+              // the line's amount after the bill discount: its total when the
+              // price includes GST, otherwise its total less GST
+              share: round2(net - (inclusive ? Number(x.total_amount) : Number(x.total_amount) - Number(x.tax_amount || 0))),
               rate: Number(x.tax_rate || 0), total: Number(x.total_amount),
             };
           })
@@ -164,7 +169,8 @@ export function CorrectPricesModal({
       },
       doc.pct,
       doc.supply,
-      doc.overall === "amount" ? l.share : undefined
+      doc.overall === "amount" ? l.share : undefined,
+      Boolean(doc.inclusive)
     ).total_amount;
   };
   const changed = lines.filter(isChanged);

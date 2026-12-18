@@ -3,7 +3,8 @@
 import { useRef } from "react";
 import { X, Printer, CheckCircle, Loader2 } from "lucide-react";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
-import { splitGst, type SupplyType } from "@/lib/billing";
+import { type SupplyType } from "@/lib/billing";
+import { breakdownLine, breakdownTotals, gstRateText } from "@/lib/invoiceBreakdown";
 import type { BillCustomer, BillLineItem } from "@/app/(dashboard)/dashboard/invoices/new/page";
 
 interface BillPreviewProps {
@@ -12,11 +13,14 @@ interface BillPreviewProps {
   dueDate: string;
   customer: BillCustomer;
   lines: BillLineItem[];
-  subtotal: number;
-  globalDiscountAmt: number;
-  taxableAmount: number;
+  /** kept for callers; the preview works the totals out from the lines */
+  subtotal?: number;
+  globalDiscountAmt?: number;
+  taxableAmount?: number;
   gstAmount: number;
   supplyType: SupplyType;
+  /** prices include GST (all new bills) */
+  pricesIncludeGst?: boolean;
   grandTotal: number;
   paidAmount: number;
   balanceAmount: number;
@@ -33,11 +37,9 @@ export function BillPreview({
   dueDate,
   customer,
   lines,
-  subtotal,
-  globalDiscountAmt,
-  taxableAmount,
   gstAmount,
   supplyType,
+  pricesIncludeGst = false,
   grandTotal,
   paidAmount,
   balanceAmount,
@@ -48,7 +50,16 @@ export function BillPreview({
   isSaving,
 }: BillPreviewProps) {
   const printRef = useRef<HTMLDivElement>(null);
-  const gst = splitGst(gstAmount, supplyType);
+  const blocks = lines.map((l, i) =>
+    breakdownLine(
+      { ...l, sku: l.product?.sku ?? null, unit: l.product?.unit_of_measure ?? "" },
+      pricesIncludeGst,
+      supplyType,
+      i
+    )
+  );
+  const totals = breakdownTotals(blocks, grandTotal, gstAmount, supplyType);
+  const inter = supplyType === "inter";
 
   const handlePrint = () => {
     if (!printRef.current) return;
@@ -146,112 +157,116 @@ export function BillPreview({
               {customer.billing_address && <p className="text-gray-600 dark:text-gray-400">{customer.billing_address}</p>}
             </div>
 
-            {/* Line items */}
+            {/* Line items: one "Details | Amount" block per item */}
             <div className="overflow-x-auto">
-              <table className="min-w-full">
+              <table className="min-w-full text-sm" data-breakdown>
                 <thead>
                   <tr className="bg-gray-50 dark:bg-gray-800 text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                    <th className="px-3 py-3 text-left">#</th>
-                    <th className="px-3 py-3 text-left">Description</th>
-                    <th className="px-3 py-3 text-right">Qty</th>
-                    <th className="px-3 py-3 text-right">Unit Price</th>
-                    <th className="px-3 py-3 text-right">Disc</th>
-                    <th className="px-3 py-3 text-right">GST</th>
+                    <th className="px-3 py-3 text-left w-10">#</th>
+                    <th className="px-3 py-3 text-left">Details</th>
                     <th className="px-3 py-3 text-right">Amount</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                  {lines.map((line, i) => (
-                    <tr key={line.id}>
-                      <td className="px-3 py-3 text-sm text-gray-500 dark:text-gray-400">{i + 1}</td>
-                      <td className="px-3 py-3">
-                        <p className="text-sm font-medium text-gray-900 dark:text-white">{line.description}</p>
-                        {line.product?.sku && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400">
-                            SKU: {line.product.sku}
-                          </p>
-                        )}
+                {blocks.map((b, i) => (
+                  <tbody key={b.key} data-item={b.description} className="border-b border-gray-100 dark:border-gray-700 text-gray-700 dark:text-gray-300">
+                    <tr>
+                      <td className="px-3 pt-3 text-gray-500 dark:text-gray-400 align-top">{i + 1}</td>
+                      <td className="px-3 pt-3">
+                        <span className="font-medium text-gray-900 dark:text-white">{b.description}</span>
+                        <span className="text-gray-500 dark:text-gray-400">
+                          {" "}· Qty {b.quantity}{b.unit ? ` ${b.unit}` : ""} × {formatCurrency(b.unit_price)}
+                        </span>
                       </td>
-                      <td className="px-3 py-3 text-right text-sm text-gray-700 dark:text-gray-300">
-                        {line.quantity} {line.product?.unit_of_measure || ""}
-                      </td>
-                      <td className="px-3 py-3 text-right text-sm text-gray-700 dark:text-gray-300">
-                        {formatCurrency(line.unit_price)}
-                      </td>
-                      <td className="px-3 py-3 text-right text-sm text-gray-700 dark:text-gray-300">
-                        {line.discount_type === "amount"
-                          ? line.discount_amount > 0
-                            ? formatCurrency(line.discount_amount)
-                            : "—"
-                          : line.discount_percentage > 0
-                          ? `${line.discount_percentage}%`
-                          : "—"}
-                      </td>
-                      <td className="px-3 py-3 text-right text-sm text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                        {line.tax_rate > 0 ? (
-                          <>
-                            {line.tax_rate}%
-                            <span className="block text-xs text-gray-500">
-                              {formatCurrency(line.tax_amount ?? 0)}
-                            </span>
-                          </>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td className="px-3 py-3 text-right text-sm font-semibold text-gray-900 dark:text-white">
-                        {formatCurrency(line.total_amount)}
-                      </td>
+                      <td className="px-3 pt-3 text-right">{formatCurrency(b.gross)}</td>
                     </tr>
-                  ))}
-                </tbody>
+                    {b.lineDiscount > 0 && (
+                      <tr className="text-red-600 dark:text-red-400">
+                        <td />
+                        <td className="px-3 pl-6">Discount ({b.discountLabel})</td>
+                        <td className="px-3 text-right">- {formatCurrency(b.lineDiscount)}</td>
+                      </tr>
+                    )}
+                    {b.overallShare > 0 && (
+                      <tr className="text-red-600 dark:text-red-400">
+                        <td />
+                        <td className="px-3 pl-6">Bill discount (share)</td>
+                        <td className="px-3 text-right">- {formatCurrency(b.overallShare)}</td>
+                      </tr>
+                    )}
+                    {b.tax_rate > 0 && (
+                      <>
+                        <tr>
+                          <td />
+                          <td className="px-3 pl-6">Taxable value (excl. GST)</td>
+                          <td className="px-3 text-right">{formatCurrency(b.taxable)}</td>
+                        </tr>
+                        <tr>
+                          <td />
+                          <td className="px-3 pl-6">
+                            GST {b.tax_rate}% {pricesIncludeGst ? "included" : "added"}
+                            <span className="text-xs text-gray-500">
+                              {" "}({gstRateText(b.tax_rate, supplyType)}
+                              {inter ? "" : `: ${formatCurrency(b.cgst)} + ${formatCurrency(b.sgst)}`})
+                            </span>
+                          </td>
+                          <td className="px-3 text-right">{pricesIncludeGst ? "" : "+ "}{formatCurrency(b.tax)}</td>
+                        </tr>
+                      </>
+                    )}
+                    <tr>
+                      <td />
+                      <td className="px-3 pb-3 pl-6 font-semibold text-gray-900 dark:text-white">Item total</td>
+                      <td className="px-3 pb-3 text-right font-semibold text-gray-900 dark:text-white">{formatCurrency(b.total)}</td>
+                    </tr>
+                  </tbody>
+                ))}
               </table>
             </div>
 
             {/* Totals & Payment Breakdown */}
             <div className="flex justify-end">
-              <div className="w-80 space-y-2 text-sm border-t border-gray-200 dark:border-gray-700 pt-3">
+              <div className="w-80 space-y-2 text-sm border-t border-gray-200 dark:border-gray-700 pt-3" data-totals>
                 <div className="flex justify-between text-gray-600 dark:text-gray-400">
-                  <span>Subtotal</span>
-                  <span>{formatCurrency(subtotal)}</span>
+                  <span>Subtotal (Qty × Price)</span>
+                  <span>{formatCurrency(totals.subtotal)}</span>
                 </div>
-                {globalDiscountAmt > 0 && (
+                {totals.discount > 0 && (
                   <div className="flex justify-between text-red-600 dark:text-red-400">
                     <span>Discount</span>
-                    <span>- {formatCurrency(globalDiscountAmt)}</span>
+                    <span>- {formatCurrency(totals.discount)}</span>
                   </div>
                 )}
-                {gstAmount > 0 && (
+                {totals.gst > 0 && (
                   <>
                     <div className="flex justify-between text-gray-600 dark:text-gray-400">
-                      <span>Taxable Amount</span>
-                      <span>{formatCurrency(taxableAmount)}</span>
+                      <span>Taxable value (excl. GST)</span>
+                      <span>{formatCurrency(totals.taxable)}</span>
                     </div>
-                    {supplyType === "inter" ? (
+                    {inter ? (
                       <div className="flex justify-between text-gray-600 dark:text-gray-400">
                         <span>IGST</span>
-                        <span>{formatCurrency(gst.igst)}</span>
+                        <span>{formatCurrency(totals.igst)}</span>
                       </div>
                     ) : (
                       <>
                         <div className="flex justify-between text-gray-600 dark:text-gray-400">
                           <span>CGST</span>
-                          <span>{formatCurrency(gst.cgst)}</span>
+                          <span>{formatCurrency(totals.cgst)}</span>
                         </div>
                         <div className="flex justify-between text-gray-600 dark:text-gray-400">
                           <span>SGST</span>
-                          <span>{formatCurrency(gst.sgst)}</span>
+                          <span>{formatCurrency(totals.sgst)}</span>
                         </div>
                       </>
                     )}
                     <div className="flex justify-between text-gray-600 dark:text-gray-400">
-                      <span>Total GST</span>
-                      <span>{formatCurrency(gstAmount)}</span>
+                      <span>Total GST ({pricesIncludeGst ? "included" : "added"})</span>
+                      <span>{formatCurrency(totals.gst)}</span>
                     </div>
                   </>
                 )}
                 <div className="flex justify-between items-center pt-2 border-t border-gray-200 dark:border-gray-700 font-bold">
-                  <span className="text-gray-900 dark:text-white">Total Amount</span>
+                  <span className="text-gray-900 dark:text-white">Final Amount</span>
                   <span className="text-lg text-indigo-600 dark:text-indigo-400">
                     {formatCurrency(grandTotal)}
                   </span>

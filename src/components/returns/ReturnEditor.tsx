@@ -35,6 +35,8 @@ interface Doc {
   date: string;
   status: string;
   supply: SupplyType;
+  /** sales bill whose price includes GST */
+  inclusive?: boolean;
   total: number;
   owed: number;
   stockUpdated: boolean;
@@ -63,12 +65,12 @@ async function load(kind: ReturnKind, id: string): Promise<{ doc: Doc; lines: Re
   const accounts = await loadAll<FinanceAccount>("finance_accounts", "name");
   if (kind === "sales") {
     const [{ data: inv, error: e1 }, { data: items, error: e2 }, returned] = await Promise.all([
-      db.from("invoices").select("invoice_number, status, issue_date, supply_type, total_amount, amount_paid, customer:customers(name)").eq("id", id).single(),
+      db.from("invoices").select("invoice_number, status, issue_date, supply_type, total_amount, amount_paid, prices_include_gst, customer:customers(name)").eq("id", id).single(),
       db.from("invoice_items").select("id, product_id, description, quantity, unit_price, tax_rate, tax_amount, total_amount, product:products(unit_of_measure)").eq("invoice_id", id).order("created_at").order("id"),
       returnedLines("sales", id),
     ]);
     if (e1 || e2 || !inv) throw new Error((e1 || e2)?.message || "Could not load the invoice.");
-    const i = inv as unknown as { invoice_number: string; status: string; issue_date: string; supply_type: string | null; total_amount: number; amount_paid: number; customer: { name: string } | null };
+    const i = inv as unknown as { invoice_number: string; status: string; issue_date: string; supply_type: string | null; total_amount: number; amount_paid: number; prices_include_gst: boolean | null; customer: { name: string } | null };
     const rows = items as unknown as { id: string; product_id: string | null; description: string; quantity: number; unit_price: number; tax_rate: number; tax_amount: number; total_amount: number; product: { unit_of_measure: string } | null }[];
     const lineIds = new Set(rows.map((r) => r.id));
     const ret = returned.filter((r) => lineIds.has(r.line_id));
@@ -80,6 +82,8 @@ async function load(kind: ReturnKind, id: string): Promise<{ doc: Doc; lines: Re
       doc: {
         number: i.invoice_number, party: i.customer?.name ?? "", date: i.issue_date, status: i.status,
         supply: i.supply_type === "inter" ? "inter" : "intra",
+        // bills from 2026-12-19 on: the price includes GST
+        inclusive: Boolean(i.prices_include_gst),
         total: Number(i.total_amount), owed: round2(Number(i.total_amount) - Number(i.amount_paid)), stockUpdated: true,
       },
       lines: rows.map((r) => ({
@@ -157,7 +161,7 @@ function ReturnForm({
     const v = parseFloat(qty[k] ?? "");
     return Number.isFinite(v) ? v : 0;
   };
-  const rows = lines.map((l) => ({ line: l, q: num(l.id), value: returnLineValue(l, num(l.id), doc.supply) }));
+  const rows = lines.map((l) => ({ line: l, q: num(l.id), value: returnLineValue(l, num(l.id), doc.supply, Boolean(doc.inclusive)) }));
   const chosen = rows.filter((r) => r.q > 0);
   const taxable = round2(chosen.reduce((s, r) => s + r.value.taxable, 0));
   const tax = round2(chosen.reduce((s, r) => s + r.value.tax, 0));

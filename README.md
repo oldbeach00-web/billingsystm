@@ -85,6 +85,9 @@ NEXT_PUBLIC_APP_TIMEZONE=Asia/Kolkata
    Then `20261218000000_returns.sql`: Sales Returns (credit notes) and
    Purchase Returns (debit notes) against invoices, with stock, GST and
    refunds handled automatically.
+   Then `20261219000000_gst_inclusive_prices.sql`: new customer bills treat
+   the selling price as including GST (MRP style); bills saved earlier keep
+   GST on top and their amounts never change.
 7. In Settings, enter your shop name and address.
 8. Authentication → Providers → Email: turn **off** "Allow new users to sign up".
 
