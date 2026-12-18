@@ -302,7 +302,9 @@ function NewPurchaseInvoice() {
       setError(
         e.code === "PGRST202"
           ? "The database is missing the discount-aware purchase invoice function. Run supabase/migrations/20261215000000_fixed_discounts.sql first."
-          : e.message || "Could not save the purchase invoice."
+          : e.code === "23505" && e.message?.includes("supplier_bills_number_unique")
+            ? "This supplier already has a bill with that bill number."
+            : e.message || "Could not save the purchase invoice."
       );
       return;
     }
