@@ -14,7 +14,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, History, Loader2, Plus, Search, Trash2 } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
-import { exactSkuMatch, productForCode } from "@/lib/barcode";
+import { exactCodeMatch, matchesProductSearch, productForCode } from "@/lib/barcode";
 import {
   clampNumber,
   lineNet,
@@ -50,6 +50,7 @@ type Kind = "sales" | "purchase";
 interface ProductLite {
   id: string;
   sku: string;
+  barcode?: string | null;
   name: string;
   hsn_sac: string | null;
   unit_of_measure: string | null;
@@ -343,12 +344,12 @@ function EditorForm({
   const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (q.length < 2) return [];
-    return products.filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)).slice(0, 8);
+    return products.filter((p) => matchesProductSearch(p, q)).slice(0, 8);
   }, [search, products]);
   const quickMatches = useMemo(() => {
     const q = quickSearch.trim().toLowerCase();
     if (!q) return [];
-    return products.filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)).slice(0, 8);
+    return products.filter((p) => matchesProductSearch(p, q)).slice(0, 8);
   }, [quickSearch, products]);
 
   const setLine = (key: string, patch: Partial<EditLine>) =>
@@ -700,9 +701,9 @@ function EditorForm({
                         setQuickActive((i) => (i - 1 + quickMatches.length) % quickMatches.length);
                       } else if (e.key === "Enter") {
                         // Enter adds the highlighted product instead of submitting the form;
-                        // a scanned code that is exactly a SKU wins over a partial match
+                        // a scanned code that is exactly a barcode or SKU wins over a partial match
                         e.preventDefault();
-                        const exact = quickActive === 0 ? exactSkuMatch(products, quickSearch) : null;
+                        const exact = quickActive === 0 ? exactCodeMatch(products, quickSearch) : null;
                         const pick = exact ?? quickMatches[quickActive];
                         if (pick) quickAdd(pick);
                       }

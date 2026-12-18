@@ -16,7 +16,7 @@ import {
   CheckCircle,
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
-import { productForCode } from "@/lib/barcode";
+import { matchesProductSearch, productForCode } from "@/lib/barcode";
 import { asPriceType, PRICE_TYPE_LABEL, productPrice, type PriceType } from "@/lib/priceType";
 import { GstRateInput } from "@/components/GstRateInput";
 import { DiscountInput } from "@/components/DiscountInput";
@@ -784,14 +784,8 @@ export default function NewInvoicePage() {
 
   const filteredProducts =
     searchLower.length >= 2
-      ? products.filter(
-          (p) =>
-            (p.name || "")
-              .toLowerCase()
-              .includes(searchLower) ||
-            (p.sku || "")
-              .toLowerCase()
-              .includes(searchLower)
+      ? products.filter((p) =>
+          matchesProductSearch(p, searchLower)
         )
       : [];
 
@@ -1658,7 +1652,7 @@ export default function NewInvoicePage() {
                       )}
                     onKeyDown={(e) => {
                       // Barcode scanners type the code and press Enter:
-                      // add the product with that SKU (or the only match)
+                      // add the product with that barcode or SKU (or the only match)
                       if (e.key !== "Enter") return;
                       e.preventDefault();
                       const scanned = productForCode(products, productSearch);

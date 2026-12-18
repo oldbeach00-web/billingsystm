@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Plus, Search, Trash2 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
-import { productForCode } from "@/lib/barcode";
+import { matchesProductSearch, productForCode } from "@/lib/barcode";
 import { GstRateInput } from "@/components/GstRateInput";
 import { DiscountInput } from "@/components/DiscountInput";
 import {
@@ -47,6 +47,7 @@ import { useLoad } from "@/components/finance/useLoad";
 interface ProductLite {
   id: string;
   sku: string;
+  barcode?: string | null;
   name: string;
   hsn_sac: string | null;
   unit_of_measure: string | null;
@@ -166,7 +167,7 @@ function NewPurchaseInvoice() {
     const q = search.trim().toLowerCase();
     if (q.length < 2) return [];
     return products
-      .filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q))
+      .filter((p) => matchesProductSearch(p, q))
       .slice(0, 8);
   }, [search, products]);
 
