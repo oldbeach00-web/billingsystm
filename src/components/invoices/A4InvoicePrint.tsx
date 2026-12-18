@@ -404,7 +404,7 @@ export function A4InvoicePrint({
               <ThermalReceipt
                 invoice={invoice}
                 shopDetails={shopDetails}
-                lineDiscount={lineDiscount}
+                inclusive={inclusive}
                 payments={payments}
                 returnInfo={returnInfo ?? undefined}
               />

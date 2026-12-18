@@ -1,6 +1,8 @@
 -- Customer bills: selling price INCLUDES GST (MRP style)
 --
--- Run after 20261218000000_returns.sql.
+-- Run after 20261219000000_cancel_refund_and_zero_bills.sql (it keeps that
+-- migration's "a ₹0 bill is paid" change in create_invoice). Safe to run
+-- again.
 --
 -- New customer bills treat the price typed on a line as the final price with
 -- GST inside it. After the line discount and its share of any overall
@@ -250,6 +252,9 @@ begin
 
   if p_is_draft then
     v_status := 'draft';
+  elsif v_total <= 0 then
+    -- Nothing to pay (e.g. a 100% discount): the bill is settled, not due
+    v_status := 'paid';
   else
     v_status := 'due';
   end if;
