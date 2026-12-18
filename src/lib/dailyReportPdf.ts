@@ -278,10 +278,12 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
   w.section("A. Sales Summary");
   w.keyValues([
     { label: "Number of invoices", value: String(sales.invoiceCount) },
-    { label: "Gross amount (before discount and GST)", value: rupees(sales.grossAmount) },
-    { label: "Discounts given", value: rupees(-sales.discounts) },
-    { label: "GST collected", value: rupees(sales.gst) },
+    { label: "Amount before bill discount", value: rupees(sales.grossAmount) },
+    { label: "Bill discounts given", value: rupees(-sales.discounts) },
     { label: "Total sales (invoice totals)", value: rupees(sales.totalSales), total: true },
+    { label: "GST included in the totals", value: rupees(sales.gst) },
+    { label: `Retail sales (${sales.retailCount} bill${sales.retailCount === 1 ? "" : "s"})`, value: rupees(sales.retailSales) },
+    { label: `Wholesale sales (${sales.wholesaleCount} bill${sales.wholesaleCount === 1 ? "" : "s"})`, value: rupees(sales.wholesaleSales) },
     { label: "Cash sales (paid in cash at sale)", value: rupees(sales.paidAtSale.cash) },
     { label: "UPI sales (paid by UPI at sale)", value: rupees(sales.paidAtSale.upi) },
     { label: "Bank sales (card, transfer, cheque)", value: rupees(sales.paidAtSale.bank) },

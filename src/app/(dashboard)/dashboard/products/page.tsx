@@ -246,7 +246,7 @@ export default function ProductsPage() {
                 </th>
 
                 <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Price
+                  Retail / Wholesale
                 </th>
 
                 <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
@@ -282,11 +282,16 @@ export default function ProductsPage() {
                   </td>
 
                   <td className="px-6 py-4 whitespace-nowrap text-right">
-                    <span className="text-sm font-medium text-gray-900 dark:text-white">
+                    <span className="text-sm font-medium text-gray-900 dark:text-white" title="Retail price">
                       {formatCurrency(prod.unit_price)}
                     </span>
+                    <p className="text-xs text-gray-500 dark:text-gray-400" title="Wholesale price">
+                      {prod.wholesale_price !== null && prod.wholesale_price !== undefined
+                        ? `Wholesale ${formatCurrency(Number(prod.wholesale_price))}`
+                        : "No wholesale price"}
+                    </p>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {prod.gst_applicable ? `+ ${Number(prod.tax_rate)}% GST` : "No GST"}
+                      {prod.gst_applicable ? `incl. ${Number(prod.tax_rate)}% GST` : "No GST"}
                     </p>
                   </td>
 

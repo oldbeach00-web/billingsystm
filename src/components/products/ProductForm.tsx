@@ -56,6 +56,10 @@ export function ProductForm({ initialData }: ProductFormProps) {
     description: initialData?.description || "",
     category_id: initialData?.category_id || "",
     unit_price: initialData?.unit_price?.toString() || "",
+    wholesale_price:
+      initialData?.wholesale_price !== null && initialData?.wholesale_price !== undefined
+        ? String(initialData.wholesale_price)
+        : "",
     cost_price: initialData?.cost_price?.toString() || "",
     unit_of_measure: initialData?.unit_of_measure || "pcs",
     stock_quantity: initialData?.stock_quantity?.toString() || "0",
@@ -134,15 +138,22 @@ export function ProductForm({ initialData }: ProductFormProps) {
       description: formData.description || null,
       category_id: formData.category_id || null,
       unit_price: parseFloat(formData.unit_price) || 0,
+      wholesale_price: Math.round((parseFloat(formData.wholesale_price) || 0) * 100) / 100,
       cost_price: parseFloat(formData.cost_price) || 0,
       unit_of_measure: normalizeUnit(formData.unit_of_measure),
       min_stock_level: Math.max(0, parseFloat(formData.min_stock_level) || 0),
-      // GST extra: the selling price excludes GST. "No" always means 0%.
+      // Retail and wholesale prices include GST. "No" always means 0%.
       gst_applicable: gstApplicable,
       tax_rate: gstApplicable ? Number(formData.tax_rate) : 0,
       // HSN (goods) / SAC (services) code, copied onto each bill line
       hsn_sac: formData.hsn_sac.replace(/\s+/g, "") || null,
     };
+
+    if (formData.wholesale_price.trim() === "" || !(parseFloat(formData.wholesale_price) >= 0)) {
+      setError("Enter the wholesale price (0 or more).");
+      setIsSaving(false);
+      return;
+    }
 
     if (!payload.unit_of_measure || payload.unit_of_measure.length > 20) {
       setError("Unit of measure is required (up to 20 characters).");
@@ -159,7 +170,10 @@ export function ProductForm({ initialData }: ProductFormProps) {
     if (
       initialData &&
       !confirmPriceChanges([
-        { label: "Selling price", before: Number(initialData.unit_price), after: payload.unit_price },
+        { label: "Retail price", before: Number(initialData.unit_price), after: payload.unit_price },
+        ...(initialData.wholesale_price !== null && initialData.wholesale_price !== undefined
+          ? [{ label: "Wholesale price", before: Number(initialData.wholesale_price), after: payload.wholesale_price }]
+          : []),
         { label: "Purchase / cost price", before: Number(initialData.cost_price ?? 0), after: payload.cost_price },
       ])
     ) {
@@ -367,7 +381,7 @@ export function ProductForm({ initialData }: ProductFormProps) {
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  Selling Price *
+                  Retail Price *
                 </label>
                 <input
                   type="number"
@@ -380,7 +394,7 @@ export function ProductForm({ initialData }: ProductFormProps) {
                 />
                 {gstApplicable && (
                   <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    Price including GST (MRP): the customer pays this.
+                    Retail price including GST (MRP): a retail customer pays this.
                     {Number(formData.unit_price) > 0 && (
                       <>
                         {" "}It holds {formData.tax_rate}% GST: taxable{" "}
@@ -390,6 +404,29 @@ export function ProductForm({ initialData }: ProductFormProps) {
                     )}
                   </p>
                 )}
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Wholesale Price *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  name="wholesale_price"
+                  required
+                  value={formData.wholesale_price}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Used on Wholesale bills{gstApplicable ? " (includes GST, like the retail price)" : ""}.
+                  {initialData && (initialData.wholesale_price === null || initialData.wholesale_price === undefined) && (
+                    <span className="block text-amber-700 dark:text-amber-400">
+                      This product has no wholesale price yet: enter one to sell it on Wholesale bills.
+                    </span>
+                  )}
+                </p>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">

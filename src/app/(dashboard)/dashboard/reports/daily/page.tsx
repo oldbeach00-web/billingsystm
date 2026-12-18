@@ -171,6 +171,8 @@ function ReportView({ report }: { report: DailyReport }) {
           <Line label="Discounts" value={money(sales.discounts)} />
           <Line label="GST collected" value={money(sales.gst)} />
           <Line label="Total sales" value={money(sales.totalSales)} strong />
+          <Line label={`Retail sales (${sales.retailCount})`} value={money(sales.retailSales)} muted />
+          <Line label={`Wholesale sales (${sales.wholesaleCount})`} value={money(sales.wholesaleSales)} muted />
           <Line label="Cash sales" value={money(sales.paidAtSale.cash)} muted />
           <Line label="UPI sales" value={money(sales.paidAtSale.upi)} muted />
           <Line label="Bank sales" value={money(sales.paidAtSale.bank)} muted />

@@ -267,6 +267,9 @@ export function ThermalReceipt({
           <div className="th-small th-b">GSTIN: {shopDetails.gstin}</div>
         )}
         <div className="th-title">{isDraft ? "DRAFT" : hasGst ? "TAX INVOICE" : "INVOICE"}</div>
+        <div className="th-small th-b" data-bill-type>
+          {invoice.price_type === "wholesale" ? "WHOLESALE" : "RETAIL"} BILL
+        </div>
         {(isDraft || isCancelled) && (
           <div className="th-tag">{isDraft ? "Not a valid invoice" : "Cancelled"}</div>
         )}

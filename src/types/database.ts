@@ -80,7 +80,10 @@ export interface Product {
   /** Legacy GST field: no longer shown or edited, kept for old data */
   hsn_sac: string | null;
   category_id: string | null;
+  /** retail price (includes GST) */
   unit_price: number;
+  /** wholesale price (includes GST); null for products saved before wholesale prices */
+  wholesale_price?: number | null;
   cost_price: number;
   /** GST % (above 0, up to 100, two decimals) when gst_applicable; otherwise not charged */
   tax_rate: number;
@@ -136,6 +139,8 @@ export interface Invoice {
   overall_discount_value?: number | null;
   /** true: unit prices include GST (bills from 2026-12-19); false: GST added on top */
   prices_include_gst?: boolean;
+  /** Retail or Wholesale bill: which product price it was made with */
+  price_type?: "retail" | "wholesale";
   total_amount: number;
   amount_paid: number;
   amount_due: number;

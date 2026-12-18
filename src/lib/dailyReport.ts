@@ -39,6 +39,8 @@ export interface ReportInvoice {
   amount_paid: number;
   amount_due: number;
   updated_at: string;
+  /** Retail or Wholesale bill (older rows: retail) */
+  price_type?: string | null;
 }
 
 export interface ReportPayment {
@@ -245,8 +247,13 @@ export interface DailyReport {
     invoiceCount: number;
     /** Invoice totals (after discount, including GST) */
     totalSales: number;
-    /** Before discount and GST */
+    /** Before the bill (overall) discount; includes GST, like the totals */
     grossAmount: number;
+    /** Retail and Wholesale bills of the day (invoice totals) */
+    retailSales: number;
+    retailCount: number;
+    wholesaleSales: number;
+    wholesaleCount: number;
     discounts: number;
     gst: number;
     /** Paid on the day, by mode, against the day's own invoices */
@@ -700,7 +707,12 @@ export function buildDailyReport(
     sales: {
       invoiceCount: daySales.length,
       totalSales,
-      grossAmount: round2(totalSales + discounts - gst),
+      // total + bill discount: right for bills with GST on top and inside the price
+      grossAmount: round2(totalSales + discounts),
+      retailSales: sum(daySales.filter((i) => i.price_type !== "wholesale").map((i) => i.total_amount)),
+      retailCount: daySales.filter((i) => i.price_type !== "wholesale").length,
+      wholesaleSales: sum(daySales.filter((i) => i.price_type === "wholesale").map((i) => i.total_amount)),
+      wholesaleCount: daySales.filter((i) => i.price_type === "wholesale").length,
       discounts,
       gst,
       paidAtSale,
@@ -812,7 +824,7 @@ export async function loadDailyReportSource(date: string, timeZone = APP_TIME_ZO
     loadAll<LedgerRow>("money_ledger", "entry_date", true, (q) => q.lte("entry_date", date)),
     loadAll<ReportInvoice>("invoices", "issue_date", true, (q) =>
       q.select(
-        "id, invoice_number, customer_id, status, issue_date, subtotal, tax_amount, discount_amount, total_amount, amount_paid, amount_due, updated_at"
+        "id, invoice_number, customer_id, status, issue_date, subtotal, tax_amount, discount_amount, total_amount, amount_paid, amount_due, updated_at, price_type"
       )
     ),
     loadAll<ReportPayment>("payments", "payment_date", true, (q) =>

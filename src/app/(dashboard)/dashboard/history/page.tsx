@@ -59,6 +59,7 @@ const TYPE_LABEL: Record<string, string> = {
 
 const FIELD_LABEL: Record<string, string> = {
   unit_price: "Price",
+  wholesale_price: "Wholesale price",
   cost_price: "Cost price",
   unit_cost: "Cost",
   discount_percentage: "Discount %",
@@ -88,7 +89,8 @@ const loadPage = async () => {
       at: p.changed_at,
       type: TYPE_LABEL[p.entity_type] ?? p.entity_type,
       item: p.label || "—",
-      what: FIELD_LABEL[p.field] ?? p.field,
+      // a product's unit_price is its retail price; on bills it is the line price
+      what: p.entity_type === "product" && p.field === "unit_price" ? "Retail price" : FIELD_LABEL[p.field] ?? p.field,
       before: fmt(p.field, p.old_value),
       after: fmt(p.field, p.new_value),
       note: p.note,
