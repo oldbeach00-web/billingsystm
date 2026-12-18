@@ -23,6 +23,7 @@ import {
   ErrorBanner,
   Field,
   Loading,
+  LowBalanceWarning,
   ModeBadge,
   Modal,
   PageHeader,
@@ -481,6 +482,7 @@ export default function AccountsPage() {
                 <option value="">Choose account…</option>
                 {activeAccounts.map((a) => <option key={a.id} value={a.id}>{a.name} — {formatCurrency(balanceOf(a.id))}</option>)}
               </select>
+              <LowBalanceWarning accountId={transferForm.from_account_id} outgoing={parseFloat(transferForm.amount) || 0} />
             </Field>
             <Field label="To">
               <select required value={transferForm.to_account_id} onChange={(e) => setTransferForm({ ...transferForm, to_account_id: e.target.value })} className={inputClass}>

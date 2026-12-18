@@ -284,8 +284,9 @@ export default function PurchaseInvoicePage() {
                 value={-Number(bill.overall_discount_amount)}
               />
             )}
-            <Line label="Taxable value" value={round2(bill.amount - Number(bill.tax_amount || 0))} />
+            <Line label="Taxable value" value={round2(bill.amount - Number(bill.tax_amount || 0) - Number(bill.round_off || 0))} />
             {bill.supply_type === "inter" ? <Line label="IGST" value={gst.igst} /> : (<><Line label="CGST" value={gst.cgst} /><Line label="SGST" value={gst.sgst} /></>)}
+            {Number(bill.round_off || 0) !== 0 && <Line label="Round off" value={Number(bill.round_off)} />}
             <Line label="Invoice total" value={bill.amount} strong />
             <Line label="Paid" value={Math.round((bill.amount_paid - returnedApplied) * 100) / 100} />
             {returnedApplied > 0 && <Line label="Settled by purchase returns" value={returnedApplied} />}

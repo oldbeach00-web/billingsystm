@@ -146,7 +146,7 @@ export function ModeSelect({
  * Warns (without blocking) when paying `outgoing` from the chosen account would
  * take its balance below zero, e.g. more cash paid out than Cash in Hand holds.
  */
-function LowBalanceWarning({ accountId, outgoing }: { accountId: string; outgoing: number }) {
+export function LowBalanceWarning({ accountId, outgoing }: { accountId: string; outgoing: number }) {
   const [balance, setBalance] = useState<{ id: string; value: number } | null>(null);
 
   useEffect(() => {

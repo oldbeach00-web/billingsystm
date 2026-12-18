@@ -17,6 +17,8 @@ import {
   priceLines,
   productGstRate,
   round2,
+  roundOffProblem,
+  roundToRupee,
   splitGst,
   toPaise,
   type SupplyType,
@@ -131,6 +133,7 @@ function NewPurchaseInvoice() {
   // Overall discount on the whole invoice: % of each line or ₹ split across them
   const [overallType, setOverallType] = useState<DiscountType>("percent");
   const [overallInput, setOverallInput] = useState("0");
+  const [roundInput, setRoundInput] = useState("");
   const [search, setSearch] = useState("");
   const [isSaving, setIsSaving] = useState(false);
 
@@ -163,8 +166,12 @@ function NewPurchaseInvoice() {
   // Value after item discounts: the most a ₹ overall discount can be
   const netBeforeOverall = round2(lines.reduce((s, l) => s + lineNet(asInput(l)), 0));
   const gst = splitGst(totals.tax, supplyType);
+  // Round off (±₹0.99) so the total matches the supplier's rounded bill
+  const roundOff = num(roundInput);
+  const roundErr = roundOffProblem(roundOff);
+  const grandTotal = round2(totals.total + roundOff);
   const paid = round2(payments.reduce((s, p) => s + num(p.amount), 0));
-  const balance = round2(totals.total - paid);
+  const balance = round2(grandTotal - paid);
 
   const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -228,7 +235,7 @@ function NewPurchaseInvoice() {
         key: nextKey(),
         mode: "cash",
         account_id: initialAccountId(accounts, "cash"),
-        amount: ps.length === 0 && totals.total > 0 ? String(totals.total) : "",
+        amount: ps.length === 0 && grandTotal > 0 ? String(grandTotal) : "",
         reference: "",
         paid_on: localDateString(new Date(), APP_TIME_ZONE),
       },
@@ -253,7 +260,8 @@ function NewPurchaseInvoice() {
     if (overallType === "percent" && overallValue > 100) return "Overall discount must be 0–100%.";
     if (overallType === "amount" && toPaise(overallValue) > toPaise(netBeforeOverall))
       return `Overall discount cannot be more than ${formatCurrency(netBeforeOverall)} (the value after item discounts).`;
-    if (!(totals.total > 0)) return "The invoice total must be more than ₹0.";
+    if (roundErr) return roundErr;
+    if (!(grandTotal > 0)) return "The invoice total must be more than ₹0.";
     if (dueDate && dueDate < billDate) return "The due date cannot be before the invoice date.";
     for (const p of payments) {
       if (!(num(p.amount) > 0)) return "Enter an amount for each payment (or remove it).";
@@ -262,7 +270,7 @@ function NewPurchaseInvoice() {
       const accErr = accountProblem(accounts, p.mode, p.account_id);
       if (accErr) return accErr;
     }
-    if (toPaise(paid) > toPaise(totals.total)) return "Payments cannot be more than the invoice total.";
+    if (toPaise(paid) > toPaise(grandTotal)) return "Payments cannot be more than the invoice total.";
     return null;
   })();
 
@@ -302,6 +310,7 @@ function NewPurchaseInvoice() {
       })),
       p_overall_discount_type: overallType,
       p_overall_discount_value: round2(overallValue),
+      p_round_off: round2(roundOff),
     });
     setIsSaving(false);
     if (err) {
@@ -563,7 +572,28 @@ function NewPurchaseInvoice() {
                   <SumRow label="SGST" value={gst.sgst} />
                 </>
               )}
-              <SumRow label="Invoice total" value={totals.total} strong />
+              <div className="flex items-center justify-between gap-3 py-1" data-round-off>
+                <span>Round off</span>
+                <span className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRoundInput(String(roundToRupee(totals.total)))}
+                    className="text-xs text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    To nearest ₹
+                  </button>
+                  <input
+                    value={roundInput}
+                    onChange={(e) => setRoundInput(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    aria-label="Round off"
+                    className={cn(inputClass, "w-24 text-right", roundErr && "border-red-500")}
+                  />
+                </span>
+              </div>
+              {roundErr && <p className="text-xs text-red-600">{roundErr}</p>}
+              <SumRow label="Invoice total" value={grandTotal} strong />
               <SumRow label="Paid now" value={paid} />
               <SumRow label="Balance owed to supplier" value={balance} strong tone={balance < 0 ? "bad" : undefined} />
               {problem && lines.length > 0 && <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{problem}</p>}
