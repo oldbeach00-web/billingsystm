@@ -465,6 +465,11 @@ export function buildDailyReport(
       paid[mode] = round2(paid[mode] + p.amount);
     }
     const paidNet = paid.cash + paid.upi + paid.bank - refundedToday;
+    // Goods returned against the bill by the end of the day are not owed
+    // (any refunded part of a return is already taken off paidNet above)
+    const returnedByDay = (src.salesReturns ?? [])
+      .filter((r) => r.doc_id === inv.id && r.return_date <= date)
+      .reduce((s, r) => s + r.total_amount, 0);
     return {
       invoiceNumber: inv.invoice_number,
       customer: (inv.customer_id && customerName.get(inv.customer_id)) || "Walk-in customer",
@@ -474,7 +479,7 @@ export function buildDailyReport(
       paidCash: paid.cash,
       paidUpi: paid.upi,
       paidBank: paid.bank,
-      credit: round2(Math.max(0, inv.total_amount - paidNet)),
+      credit: round2(Math.max(0, inv.total_amount - paidNet - returnedByDay)),
       status: inv.status,
     };
   });

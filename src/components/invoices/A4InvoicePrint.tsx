@@ -21,6 +21,7 @@ import type {
 } from "@/types/database";
 import { A5InvoiceSheets } from "@/components/invoices/A5InvoiceSheets";
 import { returnSettlements } from "@/lib/returns";
+import { ThermalReceipt, printThermalReceipt, useInvoicePayments } from "@/components/invoices/ThermalReceipt";
 
 export interface ShopDetails {
   name: string;
@@ -76,7 +77,13 @@ const A5_BUDGET = {
 
 export type PrintBlock = BreakdownLine & { sl: number };
 
-type PaperSize = "A4" | "A5";
+type PaperSize = "A4" | "A5" | "80mm";
+const PAPER_LABELS: Record<PaperSize, string> = { A4: "A4", A5: "A5", "80mm": "3\" (80mm)" };
+const PAPER_TITLES: Record<PaperSize, string> = {
+  A4: "Print on A4 paper",
+  A5: "Print on A5 paper",
+  "80mm": "Print a receipt on a 3-inch (80mm) thermal roll",
+};
 const PAPER_SIZE_KEY = "invoice_print_paper_size";
 
 type PrintItem = InvoiceItem & { product?: Product };
@@ -98,8 +105,9 @@ export function A4InvoicePrint({
 
   useEffect(() => {
     try {
-      if (localStorage.getItem(PAPER_SIZE_KEY) === "A5") {
-        setTimeout(() => setPaperSize("A5"), 0);
+      const saved = localStorage.getItem(PAPER_SIZE_KEY);
+      if (saved === "A5" || saved === "80mm") {
+        setTimeout(() => setPaperSize(saved), 0);
       }
     } catch {
       // Storage blocked: stay on A4
@@ -126,6 +134,10 @@ export function A4InvoicePrint({
       cancelled = true;
     };
   }, [invoice.id]);
+
+  // Payment methods for the receipt's "Paid" line (loaded only for 80mm)
+  const payments = useInvoicePayments(invoice.id, paperSize === "80mm");
+  const thermalLoading = paperSize === "80mm" && payments === null;
 
   const [shopDetails, setShopDetails] = useState<ShopDetails>(
     initialShopDetails || DEFAULT_SHOP_DETAILS
@@ -174,7 +186,17 @@ export function A4InvoicePrint({
     void loadShopDetails();
   }, []);
 
+  // 80mm thermal roll: printed by the shared receipt printer
+  const handleThermalPrint = () => {
+    if (!printRef.current) return;
+    printThermalReceipt(printRef.current.innerHTML, String(invoice.invoice_number));
+  };
+
   const handlePrint = () => {
+    if (paperSize === "80mm") {
+      handleThermalPrint();
+      return;
+    }
     if (!printRef.current) return;
 
     const printContents = printRef.current.innerHTML;
@@ -326,7 +348,7 @@ export function A4InvoicePrint({
 
           <div className="flex items-center gap-3">
             <div className="flex rounded-lg border border-gray-300 dark:border-gray-600 overflow-hidden text-sm font-medium">
-              {(["A4", "A5"] as PaperSize[]).map((size) => (
+              {(["A4", "A5", "80mm"] as PaperSize[]).map((size) => (
                 <button
                   key={size}
                   onClick={() => choosePaperSize(size)}
@@ -336,19 +358,20 @@ export function A4InvoicePrint({
                       ? "bg-indigo-600 text-white"
                       : "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-600"
                   )}
-                  title={`Print on ${size} paper`}
+                  title={PAPER_TITLES[size]}
                 >
-                  {size}
+                  {PAPER_LABELS[size]}
                 </button>
               ))}
             </div>
 
             <button
               onClick={handlePrint}
-              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors shadow"
+              disabled={thermalLoading}
+              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors shadow disabled:opacity-60 disabled:cursor-wait"
             >
               <Printer className="w-4 h-4" />
-              Print / Reprint Invoice
+              {paperSize === "80mm" ? "Print Receipt (80mm)" : "Print / Reprint Invoice"}
             </button>
 
             <button
@@ -376,7 +399,17 @@ export function A4InvoicePrint({
 
         {/* A4 Document Wrapper: item blocks are spread over as many sheets as needed */}
         <div className="overflow-y-auto flex-1 p-6 bg-gray-100 dark:bg-gray-950 flex justify-center">
-          {paperSize === "A5" ? (
+          {paperSize === "80mm" ? (
+            <div ref={printRef}>
+              <ThermalReceipt
+                invoice={invoice}
+                shopDetails={shopDetails}
+                lineDiscount={lineDiscount}
+                payments={payments}
+                returnInfo={returnInfo ?? undefined}
+              />
+            </div>
+          ) : paperSize === "A5" ? (
             <div ref={printRef}>
               <A5InvoiceSheets
                 invoice={invoice}

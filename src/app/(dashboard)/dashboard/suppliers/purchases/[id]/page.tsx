@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { ArrowLeft, Ban, CheckCircle2, Loader2, Pencil, Printer, Undo2, Wallet } from "lucide-react";
@@ -37,6 +37,9 @@ import {
   secondaryButton,
 } from "@/components/finance/ui";
 import { useLoad } from "@/components/finance/useLoad";
+import { PaperChoiceToggle, usePaperChoice } from "@/components/invoices/PaperChoice";
+import { PurchaseThermalReceipt } from "@/components/invoices/PurchaseThermalReceipt";
+import { printThermalReceipt } from "@/components/invoices/ThermalReceipt";
 
 export default function PurchaseInvoicePage() {
   const { id } = useParams<{ id: string }>();
@@ -52,7 +55,7 @@ export default function PurchaseInvoicePage() {
       loadAll<SupplierPayment>("supplier_payments", "payment_date", true, (q) => q.eq("supplier_bill_id", id)),
       loadAll<FinanceAccount>("finance_accounts", "name"),
       fdb("suppliers").select("*").eq("id", b.supplier_id).maybeSingle(),
-      loadAll<{ id: string; key: string; value: unknown }>("settings", "key", true, (q) => q.in("key", ["shop_name", "shop_gstin", "shop_address"])),
+      loadAll<{ id: string; key: string; value: unknown }>("settings", "key", true, (q) => q.in("key", ["shop_name", "shop_gstin", "shop_address", "shop_phone"])),
       // Purchase returns (debit notes) against this invoice; none if the table is not there yet
       loadAll<{ id: string; return_number: string; return_date: string; total_amount: number; applied_to_due: number; refund_amount: number }>(
         "purchase_returns", "return_date", true, (q) => q.select("id, return_number, return_date, total_amount, applied_to_due, refund_amount").eq("bill_id", id)
@@ -68,7 +71,7 @@ export default function PurchaseInvoicePage() {
       payments,
       accounts,
       supplier: (supplier.data ?? null) as Supplier | null,
-      shop: { name: setting("shop_name"), gstin: setting("shop_gstin"), address: setting("shop_address") },
+      shop: { name: setting("shop_name"), gstin: setting("shop_gstin"), address: setting("shop_address"), phone: setting("shop_phone") },
       returns,
     };
   }, [id]);
@@ -79,7 +82,7 @@ export default function PurchaseInvoicePage() {
     payments: [] as SupplierPayment[],
     accounts: [] as FinanceAccount[],
     supplier: null as Supplier | null,
-    shop: { name: "", gstin: "", address: "" },
+    shop: { name: "", gstin: "", address: "", phone: "" },
     returns: [] as { id: string; return_number: string; return_date: string; total_amount: number; applied_to_due: number; refund_amount: number }[],
   });
   const { bill, items, payments, accounts, supplier, shop, returns } = data;
@@ -90,6 +93,9 @@ export default function PurchaseInvoicePage() {
   const [busy, setBusy] = useState(false);
   const [correcting, setCorrecting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // Print paper: the full page (as before) or a 3-inch (80mm) receipt
+  const [paper, setPaper] = usePaperChoice("purchase_print_paper_size");
+  const receiptRef = useRef<HTMLDivElement>(null);
 
   if (isLoading) return <Loading />;
   if (!bill) return <ErrorBanner message={error || "Purchase invoice not found."} />;
@@ -127,6 +133,13 @@ export default function PurchaseInvoicePage() {
     setPay(null);
     await reload();
   };
+  const print = () => {
+    if (paper === "80mm" && receiptRef.current) {
+      printThermalReceipt(receiptRef.current.innerHTML, `Purchase_${bill.bill_number || ""}`);
+    } else {
+      window.print();
+    }
+  };
   const cancel = async () => {
     const stockNote = bill.stock_updated ? "\n\nThe items it added to stock will be taken back out." : "";
     if (!window.confirm(`Cancel purchase invoice ${bill.bill_number || ""} of ${formatCurrency(bill.amount)}?${stockNote}`)) return;
@@ -148,7 +161,8 @@ export default function PurchaseInvoicePage() {
       <div className="print:hidden">
         <PageHeader title={`Purchase Invoice ${bill.bill_number || ""}`.trim()} subtitle={`${supplier?.name ?? "Supplier"} · ${formatDate(bill.bill_date)}`}>
           <Link href="/dashboard/suppliers/purchases" className={secondaryButton}><ArrowLeft className="w-4 h-4" /> All purchases</Link>
-          <button onClick={() => window.print()} className={secondaryButton}><Printer className="w-4 h-4" /> Print</button>
+          <PaperChoiceToggle value={paper} onChange={setPaper} />
+          <button onClick={print} className={secondaryButton}><Printer className="w-4 h-4" /> Print</button>
           {bill.status !== "cancelled" && !hasReturns && (
             <>
               <Link href={`/dashboard/suppliers/purchases/${id}/edit`} className={primaryButton}><Pencil className="w-4 h-4" /> Edit invoice</Link>
@@ -320,6 +334,23 @@ export default function PurchaseInvoicePage() {
           )}
         </div>
       </div>
+
+      {/* The 80mm receipt, kept off screen; Print sends it to the thermal printer */}
+      {paper === "80mm" && (
+        <div ref={receiptRef} className="hidden" aria-hidden="true" data-thermal-source>
+          <PurchaseThermalReceipt
+            bill={bill}
+            items={items}
+            payments={payments}
+            supplier={supplier}
+            shop={shop}
+            returnInfo={{
+              settled: returnedApplied,
+              numbers: returns.filter((r) => Number(r.applied_to_due) > 0).map((r) => r.return_number),
+            }}
+          />
+        </div>
+      )}
 
       {correcting && (
         <CorrectPricesModal
