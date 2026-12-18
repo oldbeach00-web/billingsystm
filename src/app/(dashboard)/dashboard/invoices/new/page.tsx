@@ -26,7 +26,6 @@ import {
   computeLineAmounts,
   computePaymentStatus,
   type DiscountType,
-  INDIAN_STATES,
   isValidGstRate,
   lineNet,
   localDateString,
@@ -396,6 +395,11 @@ export default function NewInvoicePage() {
           // Older drafts kept a name typed in the search box apart from the customer
           if (!saved.customer.id && !saved.customer.name && saved.customerSearch) {
             saved.customer = { ...saved.customer, name: saved.customerSearch };
+          }
+
+          // The bill no longer asks for a state: only a saved customer's state counts
+          if (!saved.customer.id) {
+            saved.customer = { ...saved.customer, state: "" };
           }
 
           // Refresh the customer's state, which may have been set since
@@ -1009,7 +1013,8 @@ export default function NewInvoicePage() {
               phone: retailerPhone || null,
               billing_address:
                 customer.billing_address || null,
-              state: customer.state || null,
+              // State isn't asked on the bill; set it under Customers (GST split)
+              state: null,
               country: "India",
             },
           ])
@@ -1361,16 +1366,6 @@ export default function NewInvoicePage() {
                             className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
                           />
                         </div>
-                        <div className="sm:col-span-2">
-                          <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                            State (for GST)
-                          </label>
-                          <input
-                            value={customer.state || "Not set (same state as shop)"}
-                            readOnly
-                            className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
-                          />
-                        </div>
                       </div>
                     </>
                   ) : (
@@ -1626,37 +1621,6 @@ export default function NewInvoicePage() {
                     />
                   </div>
 
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                      State (for GST)
-                    </label>
-
-                    {customer.id ? (
-                      <input
-                        value={customer.state || "Not set (same state as shop)"}
-                        readOnly
-                        className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
-                      />
-                    ) : (
-                      <select
-                        value={customer.state || ""}
-                        onChange={(e) =>
-                          setCustomer((c) => ({
-                            ...c,
-                            state: e.target.value,
-                          }))
-                        }
-                        className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      >
-                        <option value="">Not set (same state as shop)</option>
-                        {INDIAN_STATES.map((st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
                 </div>
               </div>
               )}
