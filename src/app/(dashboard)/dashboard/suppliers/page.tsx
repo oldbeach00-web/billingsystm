@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Plus, Pencil, Archive, FilePlus2, Wallet, Ban, Loader2, Trash2, ShoppingCart } from "lucide-react";
+import { Plus, Pencil, Archive, FilePlus2, Wallet, Ban, Loader2, Trash2, ShoppingCart, Link2 } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { localDateString, round2 } from "@/lib/billing";
 import { db } from "@/lib/db";
@@ -40,19 +40,44 @@ import { useLoad } from "@/components/finance/useLoad";
 import { EditPaymentModal, type EditablePayment } from "@/components/finance/EditPaymentModal";
 
 const loadPage = async () => {
-  const [suppliers, balances, bills, payments, accounts] = await Promise.all([
+  const [suppliers, balances, bills, payments, accounts, refunds, returns] = await Promise.all([
     loadAll<Supplier>("suppliers", "name"),
     loadAll<SupplierBalance>("supplier_balances", "name"),
     loadAll<SupplierBill>("supplier_bills", "bill_date", false),
     loadAll<SupplierPayment>("supplier_payments", "payment_date", false),
     loadAll<FinanceAccount>("finance_accounts", "name"),
+    loadAll<SupplierRefundRow>("supplier_refunds", "refund_date", false),
+    loadAll<PurchaseReturnRow>("purchase_returns", "return_date", false, (q) =>
+      q.select("id, supplier_id, bill_id, return_number, return_date, total_amount")
+    ),
   ]);
   // Payments that were corrected at least once (shown with an "edited" tag)
   const corrected = await loadAll<{ id: string; entity_id: string }>("payment_change_log", "id", true, (q) =>
     q.select("id, entity_id").eq("entity_type", "supplier_payment")
   ).catch(() => [] as { id: string; entity_id: string }[]);
-  return { suppliers, balances, bills, payments, accounts, corrected: new Set(corrected.map((c) => c.entity_id)) };
+  return { suppliers, balances, bills, payments, accounts, refunds, returns, corrected: new Set(corrected.map((c) => c.entity_id)) };
 };
+
+/** Money the supplier paid back (after an invoice edit, a price correction or a purchase return) */
+interface SupplierRefundRow {
+  id: string;
+  supplier_id: string;
+  supplier_bill_id: string | null;
+  refund_date: string;
+  amount: number;
+  payment_mode: PaymentMode;
+  note: string | null;
+}
+
+/** Goods sent back to the supplier: lowers what you owe by the return's value */
+interface PurchaseReturnRow {
+  id: string;
+  supplier_id: string;
+  bill_id: string;
+  return_number: string;
+  return_date: string;
+  total_amount: number;
+}
 
 const STATUS_STYLE: Record<SupplierBill["status"], string> = {
   unpaid: "bg-red-100 text-red-800",
@@ -68,11 +93,17 @@ const STATUS_LABEL: Record<SupplierBill["status"], string> = {
   cancelled: "Cancelled",
 };
 
-/** Supplier ledger: opening balance, bills increase what you owe, payments reduce it. */
+/**
+ * Supplier ledger: opening balance, bills increase what you owe, payments reduce it,
+ * purchase returns reduce it and money the supplier gives back increases it again.
+ * Its closing balance is the same as the Payable column (supplier_balances).
+ */
 function buildSupplierLedger(
   suppliers: Supplier[],
   bills: SupplierBill[],
   payments: SupplierPayment[],
+  refunds: SupplierRefundRow[],
+  returns: PurchaseReturnRow[],
   selected: string
 ) {
   const supplier = suppliers.find((s) => s.id === selected);
@@ -83,7 +114,7 @@ function buildSupplierLedger(
       .map((b) => ({
         key: `b-${b.id}`, date: b.bill_date, type: "Bill",
         details: `Bill ${b.bill_number || ""}${b.notes ? ` · ${b.notes}` : ""}`,
-        billed: b.amount, paid: 0, mode: "", paymentId: "",
+        billed: b.amount, paid: 0, mode: "", paymentId: "", onAccount: false,
       })),
     ...payments
       .filter((p) => p.supplier_id === selected)
@@ -93,9 +124,30 @@ function buildSupplierLedger(
           key: `p-${p.id}`, date: p.payment_date, type: "Payment",
           details: `${bill ? `Against bill ${bill.bill_number || ""}` : "On account"}${p.reference ? ` · ${p.reference}` : ""}${p.notes ? ` · ${p.notes}` : ""}`,
           billed: 0, paid: p.amount, mode: p.payment_mode, paymentId: p.id,
+          onAccount: !bill,
         };
       }),
-  ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.type === "Bill" ? -1 : 1));
+    ...returns
+      .filter((r) => r.supplier_id === selected)
+      .map((r) => {
+        const bill = bills.find((b) => b.id === r.bill_id);
+        return {
+          key: `r-${r.id}`, date: r.return_date, type: "Return",
+          details: `Purchase return ${r.return_number}${bill ? ` · bill ${bill.bill_number || ""}` : ""}`,
+          billed: -r.total_amount, paid: 0, mode: "", paymentId: "", onAccount: false,
+        };
+      }),
+    ...refunds
+      .filter((r) => r.supplier_id === selected)
+      .map((r) => {
+        const bill = bills.find((b) => b.id === r.supplier_bill_id);
+        return {
+          key: `f-${r.id}`, date: r.refund_date, type: "Refund",
+          details: `Money back from supplier${bill ? ` · bill ${bill.bill_number || ""}` : ""}${r.note ? ` · ${r.note}` : ""}`,
+          billed: 0, paid: -r.amount, mode: r.payment_mode, paymentId: "", onAccount: false,
+        };
+      }),
+  ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : TYPE_ORDER[a.type] - TYPE_ORDER[b.type]));
   let running = supplier.opening_balance;
   const withBalance = rows.map((r) => {
     running = round2(running + r.billed - r.paid);
@@ -104,6 +156,8 @@ function buildSupplierLedger(
   return { rows: withBalance, opening: supplier.opening_balance, closing: round2(running) };
 }
 
+const TYPE_ORDER: Record<string, number> = { Bill: 0, Payment: 1, Return: 2, Refund: 3 };
+
 export default function SuppliersPage() {
   const { data, error, setError, isLoading, reload } = useLoad(loadPage, {
     suppliers: [] as Supplier[],
@@ -111,9 +165,12 @@ export default function SuppliersPage() {
     bills: [] as SupplierBill[],
     payments: [] as SupplierPayment[],
     accounts: [] as FinanceAccount[],
+    refunds: [] as SupplierRefundRow[],
+    returns: [] as PurchaseReturnRow[],
     corrected: new Set<string>(),
   });
-  const { suppliers, balances, bills, payments, accounts, corrected } = data;
+  const { suppliers, balances, bills, payments, accounts, refunds, returns, corrected } = data;
+  const [applyForm, setApplyForm] = useState<{ payment: SupplierPayment; bill_id: string; amount: string } | null>(null);
   const [editPayment, setEditPayment] = useState<EditablePayment | null>(null);
   const [billFix, setBillFix] = useState<{ bill: SupplierBill; amount: string; mode: PaymentMode; account_id: string; note: string; confirm: boolean } | null>(null);
 
@@ -158,7 +215,7 @@ export default function SuppliersPage() {
     ),
   };
 
-  const ledger = buildSupplierLedger(suppliers, bills, payments, selected);
+  const ledger = buildSupplierLedger(suppliers, bills, payments, refunds, returns, selected);
 
   const run = async (action: () => Promise<void>, close: () => void) => {
     setIsSaving(true);
@@ -318,6 +375,33 @@ export default function SuppliersPage() {
     else await reload();
   };
 
+  const openApply = (paymentId: string) => {
+    const p = payments.find((x) => x.id === paymentId);
+    if (!p) return;
+    const first = openBillsFor(p.supplier_id)[0];
+    setFormError(null);
+    setApplyForm({ payment: p, bill_id: first?.id ?? "", amount: first ? String(round2(Math.min(p.amount, first.amount_due))) : "" });
+  };
+
+  const saveApply = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!applyForm) return;
+    const bill = bills.find((b) => b.id === applyForm.bill_id);
+    const amount = round2(parseFloat(applyForm.amount));
+    if (!bill) return setFormError("Choose the bill this advance pays.");
+    if (!(amount > 0)) return setFormError("Enter an amount greater than 0.");
+    if (amount > applyForm.payment.amount) return setFormError(`Only ${formatCurrency(applyForm.payment.amount)} was paid in this advance.`);
+    if (amount > bill.amount_due) return setFormError(`Bill ${bill.bill_number || ""} has only ${formatCurrency(bill.amount_due)} left to pay.`);
+    void run(async () => {
+      const { error: err } = await db.rpc("apply_supplier_advance", {
+        p_payment_id: applyForm.payment.id,
+        p_bill_id: bill.id,
+        p_amount: amount,
+      });
+      check(err as { message?: string; code?: string } | null, "Could not apply the advance");
+    }, () => setApplyForm(null));
+  };
+
   const selectedBills = bills.filter((b) => b.supplier_id === selected);
   const openBillsFor = (supplierId: string) =>
     bills.filter((b) => b.supplier_id === supplierId && (b.status === "unpaid" || b.status === "partially_paid"));
@@ -445,9 +529,14 @@ export default function SuppliersPage() {
                         )}
                       </td>
                       <td className="px-4 py-2 text-right">{r.billed ? formatCurrency(r.billed) : ""}</td>
-                      <td className="px-4 py-2 text-right text-emerald-600">{r.paid ? formatCurrency(r.paid) : ""}</td>
+                      <td className={cn("px-4 py-2 text-right", r.paid < 0 ? "text-red-600" : "text-emerald-600")}>{r.paid ? formatCurrency(r.paid) : ""}</td>
                       <td className="px-4 py-2 text-right font-semibold">{formatCurrency(r.balance)}</td>
-                      <td className="px-4 py-2 text-right">
+                      <td className="px-4 py-2 text-right whitespace-nowrap">
+                        {r.onAccount && openBillsFor(selected).length > 0 && (
+                          <button onClick={() => openApply(r.paymentId)} className="text-emerald-600 hover:text-emerald-800 mr-3" title="Apply this advance to a bill">
+                            <Link2 className="w-4 h-4" />
+                          </button>
+                        )}
                         {r.paymentId && (
                           <button onClick={() => openEditPayment(r.paymentId)} className="text-indigo-600 hover:text-indigo-900 mr-3" title="Edit payment (correct amount or mode)">
                             <Pencil className="w-4 h-4" />
@@ -582,6 +671,43 @@ export default function SuppliersPage() {
         </Modal>
       )}
 
+      {applyForm && (() => {
+        const bill = bills.find((b) => b.id === applyForm.bill_id);
+        return (
+          <Modal title="Apply advance to a bill" onClose={() => setApplyForm(null)}>
+            <form onSubmit={saveApply} className="space-y-4" data-apply-advance>
+              <ErrorBanner message={formError} />
+              <p className="text-sm text-gray-600 dark:text-gray-300">
+                {formatCurrency(applyForm.payment.amount)} paid on account on {formatDate(applyForm.payment.payment_date)}. Applying it marks the bill as paid by this money; what you owe the supplier stays the same.
+              </p>
+              <Field label="Bill *">
+                <select
+                  required
+                  value={applyForm.bill_id}
+                  onChange={(e) => {
+                    const b = bills.find((x) => x.id === e.target.value);
+                    setApplyForm({ ...applyForm, bill_id: e.target.value, amount: b ? String(round2(Math.min(applyForm.payment.amount, b.amount_due))) : "" });
+                  }}
+                  className={inputClass}
+                  aria-label="Bill"
+                >
+                  <option value="">Choose bill…</option>
+                  {openBillsFor(applyForm.payment.supplier_id).map((b) => (
+                    <option key={b.id} value={b.id}>{b.bill_number || "Bill"} · {formatDate(b.bill_date)} · due {formatCurrency(b.amount_due)}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Amount to apply (₹) *" hint={bill && applyForm.payment.amount > bill.amount_due ? `The rest of the advance stays on account.` : undefined}>
+                <input type="number" min="0.01" step="0.01" required value={applyForm.amount} onChange={(e) => setApplyForm({ ...applyForm, amount: e.target.value })} className={inputClass} aria-label="Amount to apply" />
+              </Field>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setApplyForm(null)} className={secondaryButton}>Cancel</button>
+                <button type="submit" disabled={isSaving} className={primaryButton}>{isSaving && <Loader2 className="w-4 h-4 animate-spin" />} Apply to bill</button>
+              </div>
+            </form>
+          </Modal>
+        );
+      })()}
       {payForm && (
         <Modal title="Pay Supplier" onClose={() => setPayForm(null)}>
           <form onSubmit={savePayment} className="space-y-4">
