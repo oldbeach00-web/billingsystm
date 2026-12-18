@@ -3,8 +3,8 @@
 import { isValidGstin } from "@/lib/shopDetails";
 import {  useState, useEffect , useCallback } from "react";
 import Link from "next/link";
-import { db, fetchAllRows } from '@/lib/db';
-import type { Customer, Invoice } from "@/types/database";
+import { db } from '@/lib/db';
+import type { Customer, CustomerKind, Invoice } from "@/types/database";
 import {
   Users,
   Plus,
@@ -18,22 +18,16 @@ import {
   ChevronLeft,
   ChevronRight,
   Store,
+  Building2,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
-import { WALK_IN_NAME, findWalkInCustomerIds } from "@/lib/walkIn";
+import { WALK_IN_NAME } from "@/lib/walkIn";
 import { INDIAN_STATES } from "@/lib/billing";
-
-interface WalkInSummary {
-  bills: number;
-  total: number;
-  paid: number;
-  due: number;
-}
-
-type WalkInInvoiceRow = Pick<Invoice, "total_amount" | "amount_paid" | "amount_due">;
+import { isDuplicateError } from "@/lib/customerKind";
+import { normalizePhone, phoneError, retailerNameError, RETAILER_NAME_MAX } from "@/lib/retailer";
 
 interface CustomerWithTotals extends Customer {
-  customer_type: "retail" | "regular";
+  bills: number;
   total_purchases: number;
   total_paid: number;
   total_balance: number;
@@ -58,14 +52,6 @@ async function customerReturnsBy(customerIds: string[]): Promise<Record<string, 
   return out;
 }
 
-async function customerReturns(customerIds: string[]): Promise<{ total: number; settled: number; refunded: number }> {
-  const by = await customerReturnsBy(customerIds);
-  return Object.values(by).reduce(
-    (a, b) => ({ total: a.total + b.total, settled: a.settled + b.settled, refunded: a.refunded + b.refunded }),
-    { total: 0, settled: 0, refunded: 0 }
-  );
-}
-
 export default function CustomersPage() {
   
   const [customers, setCustomers] = useState<CustomerWithTotals[]>([]);
@@ -79,6 +65,43 @@ export default function CustomersPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const pageSize = 50;
 
+  // Wholesale Customers (added here) and Retail Customers (saved from Retail
+  // bills) are shown in separate sections
+  const [kind, setKind] = useState<CustomerKind>("wholesale");
+  const [kindCounts, setKindCounts] = useState<Record<CustomerKind, number | null>>({ wholesale: null, retail: null });
+
+  // ?section=retail opens the Retail Customers section
+  useEffect(() => {
+    const section = new URLSearchParams(window.location.search).get("section");
+    if (section === "retail") setTimeout(() => setKind("retail"), 0);
+  }, []);
+
+  const switchKind = (k: CustomerKind) => {
+    if (k === kind) return;
+    setKind(k);
+    setPage(1);
+    setSearch("");
+    setDebouncedSearch("");
+  };
+
+  const fetchKindCounts = useCallback(async () => {
+    const countOf = async (k: CustomerKind) => {
+      const { count, error: cErr } = await db
+        .from("customers")
+        .select("id", { count: "exact", head: true })
+        .eq("is_active", true)
+        .eq("customer_kind", k)
+        .not("name", "ilike", WALK_IN_NAME);
+      return cErr ? null : count ?? 0;
+    };
+    const [wholesale, retail] = await Promise.all([countOf("wholesale"), countOf("retail")]);
+    setKindCounts({ wholesale, retail });
+  }, []);
+
+  useEffect(() => {
+    setTimeout(() => fetchKindCounts(), 0);
+  }, [fetchKindCounts]);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(search);
@@ -88,45 +111,6 @@ export default function CustomersPage() {
   }, [search]);
 
   // Modal States
-  const [walkIn, setWalkIn] = useState<WalkInSummary | null>(null);
-
-  // Totals for the shared walk-in customer record, shown in its own section
-  const fetchWalkInSummary = useCallback(async () => {
-    try {
-      const ids = await findWalkInCustomerIds();
-      if (ids.length === 0) {
-        setWalkIn({ bills: 0, total: 0, paid: 0, due: 0 });
-        return;
-      }
-
-      const { data, error: invErr } = await fetchAllRows<WalkInInvoiceRow>(() =>
-        db.from("invoices")
-          .select("total_amount, amount_paid, amount_due")
-          .in("customer_id", ids)
-          .not("status", "in", "(draft,cancelled)")
-          .order("id")
-      );
-      if (invErr) throw new Error(invErr.message);
-      const ret = await customerReturns(ids);
-
-      setWalkIn({
-        bills: data.length,
-        // sales less returns; paid = money actually paid, less money refunded
-        // on returns (returns that settled bills are not payments)
-        total: data.reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0) - ret.total,
-        paid: data.reduce((sum, inv) => sum + Number(inv.amount_paid || 0), 0) - ret.settled - ret.refunded,
-        due: data.reduce((sum, inv) => sum + Number(inv.amount_due || 0), 0),
-      });
-    } catch {
-      // The customer list still works without the walk-in totals
-      setWalkIn(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    setTimeout(() => fetchWalkInSummary(), 0);
-  }, [fetchWalkInSummary]);
-
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [formData, setFormData] = useState({
@@ -151,7 +135,9 @@ export default function CustomersPage() {
         .from("customers")
         .select("*", { count: "exact" })
         .eq("is_active", true)
-        // The shared walk-in record has its own section above the table
+        .eq("customer_kind", kind)
+        // The old shared walk-in record (bills made before walk-in sales were
+        // removed) isn't a customer to bill: it is kept but not listed
         .not("name", "ilike", WALK_IN_NAME);
 
       // Strip characters with meaning in PostgREST filter syntax
@@ -178,7 +164,7 @@ export default function CustomersPage() {
       // Fetch invoices only for the current page of customers to calculate balances
       const customerIds = customersList.map(c => c.id);
       const { data: invData, error: invErr } = await db.from("invoices")
-        .select("customer_id, customer_type, total_amount, amount_paid, amount_due, status")
+        .select("customer_id, total_amount, amount_paid, amount_due, status")
         .in("customer_id", customerIds)
         .not("status", "in", "(draft,cancelled)");
 
@@ -190,7 +176,6 @@ export default function CustomersPage() {
       // Calculate totals per customer
       const mapped: CustomerWithTotals[] = customersList.map((c) => {
         const custInvs = invs.filter((inv) => inv.customer_id === c.id);
-        const customer_type = custInvs.some((inv) => inv.customer_type === "retail") ? "retail" : "regular";
         // purchases less returns; paid = money actually paid (a return that settled a bill is not a payment)
         const ret = returnsBy[c.id] ?? { total: 0, settled: 0, refunded: 0 };
         const total_purchases = custInvs.reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0) - ret.total;
@@ -200,7 +185,7 @@ export default function CustomersPage() {
 
         return {
           ...c,
-          customer_type,
+          bills: custInvs.length,
           total_purchases,
           total_paid,
           total_balance,
@@ -209,11 +194,11 @@ export default function CustomersPage() {
 
       setCustomers(mapped);
     } catch (err: unknown) { setError((err as { message?: string })?.message || "An error occurred while fetching customers.");
-    } finally { setIsLoading(false); } }, [page, pageSize, debouncedSearch]);
+    } finally { setIsLoading(false); } }, [page, pageSize, debouncedSearch, kind]);
 
   useEffect(() => {
     setTimeout(() => fetchCustomers(), 0);
-    }, [page, debouncedSearch, fetchCustomers]);
+    }, [page, debouncedSearch, kind, fetchCustomers]);
 
   const handleOpenModal = (customer?: Customer) => {
     setModalError(null);
@@ -243,8 +228,46 @@ export default function CustomersPage() {
     setIsModalOpen(true);
   };
 
+  // A Retail customer (saved from Retail bills) is edited by name and phone only
+  const editingRetail = editingCustomer?.customer_kind === "retail";
+
+  const handleSaveRetail = async () => {
+    if (!editingCustomer) return;
+    const nameProblem = retailerNameError(formData.name);
+    const phoneProblem = phoneError(formData.phone);
+    if (nameProblem || phoneProblem) {
+      setModalError(nameProblem ?? phoneProblem);
+      return;
+    }
+    setIsSaving(true);
+    setModalError(null);
+    const { error: updateErr } = await db
+      .from("customers")
+      .update({
+        name: formData.name.trim().replace(/\s+/g, " "),
+        phone: normalizePhone(formData.phone) || null,
+      })
+      .eq("id", editingCustomer.id);
+    if (updateErr) {
+      setModalError(
+        isDuplicateError(updateErr as { code?: string; message?: string })
+          ? "Another Retail customer already has this name and phone number."
+          : (updateErr as { message?: string }).message || "Could not save the retail customer."
+      );
+      setIsSaving(false);
+      return;
+    }
+    setIsSaving(false);
+    setIsModalOpen(false);
+    await fetchCustomers();
+  };
+
   const handleSaveCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (editingRetail) {
+      await handleSaveRetail();
+      return;
+    }
     if (!formData.name.trim()) {
       setModalError("Customer name is required.");
       return;
@@ -283,6 +306,8 @@ export default function CustomersPage() {
       notes: formData.notes.trim() || null,
       country: "India",
     };
+    // Customers added here are Wholesale customers (Retail ones come from Retail bills)
+    const insertPayload = { ...payload, customer_kind: "wholesale" as const };
 
     if (editingCustomer) {
       const { error: updateErr } = await (db.from("customers") as { update: (data: unknown) => { eq: (k: string, v: string) => Promise<{error: {message: string} | null}> }, insert: (data: unknown[]) => Promise<{error: {message: string} | null}>, select: (s: string) => { eq: (k: string, v: string) => { single: () => Promise<{data: unknown, error: {message: string} | null}> } } })
@@ -297,7 +322,7 @@ export default function CustomersPage() {
         await fetchCustomers();
       }
     } else {
-      const { error: insertErr } = await (db.from("customers") as { update: (data: unknown) => { eq: (k: string, v: string) => Promise<{error: {message: string} | null}> }, insert: (data: unknown[]) => Promise<{error: {message: string} | null}>, select: (s: string) => { eq: (k: string, v: string) => { single: () => Promise<{data: unknown, error: {message: string} | null}> } } }).insert([payload]);
+      const { error: insertErr } = await (db.from("customers") as { update: (data: unknown) => { eq: (k: string, v: string) => Promise<{error: {message: string} | null}> }, insert: (data: unknown[]) => Promise<{error: {message: string} | null}>, select: (s: string) => { eq: (k: string, v: string) => { single: () => Promise<{data: unknown, error: {message: string} | null}> } } }).insert([insertPayload]);
 
       if (insertErr) {
         setModalError(insertErr.message);
@@ -305,6 +330,7 @@ export default function CustomersPage() {
       } else {
         setIsModalOpen(false);
         await fetchCustomers();
+        await fetchKindCounts();
       }
     }
 
@@ -320,6 +346,7 @@ export default function CustomersPage() {
       alert("Error archiving customer: " + delErr.message);
     } else {
       await fetchCustomers();
+      await fetchKindCounts();
     }
   };
 
@@ -335,13 +362,15 @@ export default function CustomersPage() {
             Manage customer records, contact info, total purchases, and balances
           </p>
         </div>
-        <button
-          onClick={() => handleOpenModal()}
-          className="flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          Add Customer
-        </button>
+        {kind === "wholesale" && (
+          <button
+            onClick={() => handleOpenModal()}
+            className="flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            Add Customer
+          </button>
+        )}
       </div>
 
       {error && (
@@ -351,58 +380,52 @@ export default function CustomersPage() {
         </div>
       )}
 
-      {/* Walk-in Customers */}
-      {walkIn && (
-        <div className="bg-white dark:bg-gray-800 rounded-xl border border-emerald-200 dark:border-emerald-800 p-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-900/30">
-                <Store className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-              </div>
-              <div>
-                <h3 className="text-base font-semibold text-gray-900 dark:text-white">Walk-in Customers</h3>
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Counter sales billed without customer details
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <Link
-                href="/dashboard/invoices?customers=walk_in"
-                className="px-3 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
-              >
-                View walk-in bills
-              </Link>
-              <Link
-                href="/dashboard/invoices/new"
-                className="px-3 py-2 text-sm font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700"
-              >
-                New bill
-              </Link>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[
-              { label: "Bills", value: String(walkIn.bills), className: "text-gray-900 dark:text-white" },
-              { label: "Total Sales", value: formatCurrency(walkIn.total), className: "text-gray-900 dark:text-white" },
-              { label: "Paid", value: formatCurrency(walkIn.paid), className: "text-emerald-600 dark:text-emerald-400" },
-              { label: "Due", value: formatCurrency(walkIn.due), className: "text-amber-600 dark:text-amber-400" },
-            ].map((stat) => (
-              <div key={stat.label} className="p-3 rounded-lg bg-gray-50 dark:bg-gray-900/40">
-                <p className="text-xs text-gray-500 dark:text-gray-400">{stat.label}</p>
-                <p className={`text-lg font-bold ${stat.className}`}>{stat.value}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Wholesale / Retail sections */}
+      <div role="tablist" aria-label="Customer sections" className="flex flex-wrap gap-2 border-b border-gray-200 dark:border-gray-700">
+        {(
+          [
+            ["wholesale", "Wholesale Customers", Building2],
+            ["retail", "Retail Customers", Store],
+          ] as [CustomerKind, string, typeof Store][]
+        ).map(([k, label, Icon]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            data-section={k}
+            aria-selected={kind === k}
+            onClick={() => switchKind(k)}
+            className={`-mb-px flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+              kind === k
+                ? k === "retail"
+                  ? "border-emerald-600 text-emerald-700 dark:text-emerald-300"
+                  : "border-indigo-600 text-indigo-700 dark:text-indigo-300"
+                : "border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+            }`}
+          >
+            <Icon className="w-4 h-4" />
+            {label}
+            {kindCounts[k] !== null && (
+              <span className="ml-1 rounded-full bg-gray-100 dark:bg-gray-700 px-2 py-0.5 text-xs text-gray-600 dark:text-gray-300">
+                {kindCounts[k]}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      <p className="text-xs text-gray-500 dark:text-gray-400 -mt-3" data-section-hint>
+        {kind === "retail"
+          ? "Saved automatically from Retail bills (Retailer Name and Phone Number). Pick them again on a new Retail bill."
+          : "Customers added here. Wholesale bills can only be made for these customers."}
+      </p>
 
       {/* Search Input */}
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
         <input
           type="text"
-          placeholder="Search by Customer Name, Phone, or Address..."
+          placeholder={kind === "retail" ? "Search by Retailer Name or Phone..." : "Search by Customer Name, Phone, or Address..."}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="w-full pl-9 pr-4 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -417,11 +440,26 @@ export default function CustomersPage() {
       ) : customers.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-24 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
           <Users className="w-12 h-12 text-gray-300 dark:text-gray-600 mb-4" />
-          <h3 className="text-base font-medium text-gray-900 dark:text-white mb-1">No customers found</h3>
+          <h3 className="text-base font-medium text-gray-900 dark:text-white mb-1">
+            {kind === "retail" ? "No retail customers found" : "No customers found"}
+          </h3>
           <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-            {debouncedSearch ? "Try adjusting your search query." : "Add your first customer to track purchases and balances."}
+            {debouncedSearch
+              ? "Try adjusting your search query."
+              : kind === "retail"
+                ? "Retailers are saved here automatically when you make a Retail bill."
+                : "Add your first customer to track purchases and balances."}
           </p>
-          {!debouncedSearch && (
+          {!debouncedSearch && kind === "retail" && (
+            <Link
+              href="/dashboard/invoices/new"
+              className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-lg hover:bg-emerald-700 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              New Retail bill
+            </Link>
+          )}
+          {!debouncedSearch && kind === "wholesale" && (
             <button
               onClick={() => handleOpenModal()}
               className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors"
@@ -437,9 +475,13 @@ export default function CustomersPage() {
             <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
               <thead className="bg-gray-50 dark:bg-gray-900/50">
                 <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Customer Name</th><th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Customer Type</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">{kind === "retail" ? "Retailer Name" : "Customer Name"}</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Phone</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Address</th>
+                  {kind === "retail" ? (
+                    <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Bills</th>
+                  ) : (
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Address</th>
+                  )}
                   <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Total Purchases</th>
                   <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Total Paid</th>
                   <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Total Balance</th>
@@ -453,14 +495,17 @@ export default function CustomersPage() {
                       {c.name}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                      {c.customer_type === "retail" ? "Retail / Walk-in" : "Regular Customer"}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
                       {c.phone || "_"}
                     </td>
-                    <td className="px-6 py-4 text-sm text-gray-500 dark:text-gray-400 max-w-xs truncate">
-                      {c.billing_address || "_"}
-                    </td>
+                    {kind === "retail" ? (
+                      <td className="px-6 py-4 whitespace-nowrap text-right text-sm text-gray-700 dark:text-gray-300">
+                        {c.bills}
+                      </td>
+                    ) : (
+                      <td className="px-6 py-4 text-sm text-gray-500 dark:text-gray-400 max-w-xs truncate">
+                        {c.billing_address || "_"}
+                      </td>
+                    )}
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-bold text-gray-900 dark:text-white">
                       {formatCurrency(c.total_purchases)}
                     </td>
@@ -474,7 +519,7 @@ export default function CustomersPage() {
                       <button
                         onClick={() => handleOpenModal(c)}
                         className="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-3 inline-block"
-                        title="Edit Customer"
+                        title={kind === "retail" ? "Edit Retail Customer" : "Edit Customer"}
                       >
                         <Pencil className="w-4 h-4" />
                       </button>
@@ -528,7 +573,7 @@ export default function CustomersPage() {
           <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-lg p-6">
             <div className="flex items-center justify-between mb-4 border-b border-gray-200 dark:border-gray-700 pb-3">
               <h3 className="text-lg font-bold text-gray-900 dark:text-white">
-                {editingCustomer ? "Edit Customer" : "Add New Customer"}
+                {editingRetail ? "Edit Retail Customer" : editingCustomer ? "Edit Customer" : "Add New Customer"}
               </h3>
               <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
                 <X className="w-5 h-5" />
@@ -544,12 +589,14 @@ export default function CustomersPage() {
 
             <form onSubmit={handleSaveCustomer} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  Customer Name (required)
+                <label htmlFor="customer-name" className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  {editingRetail ? "Retailer Name (required)" : "Customer Name (required)"}
                 </label>
                 <input
+                  id="customer-name"
                   type="text"
                   required
+                  maxLength={editingRetail ? RETAILER_NAME_MAX : undefined}
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -559,10 +606,11 @@ export default function CustomersPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Phone Number (required)
+                  <label htmlFor="customer-phone" className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    {editingRetail ? "Phone Number (optional)" : "Phone Number (required)"}
                   </label>
                   <input
+                    id="customer-phone"
                     type="text"
                     required={!editingCustomer}
                     value={formData.phone}
@@ -573,6 +621,8 @@ export default function CustomersPage() {
                 </div>
               </div>
 
+              {!editingRetail && (
+              <>
               <div>
                 <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
                   Billing Address
@@ -634,6 +684,9 @@ export default function CustomersPage() {
                   placeholder="customer@example.com"
                 />
               </div>
+
+              </>
+              )}
 
               <div className="flex justify-end gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
                 <button
