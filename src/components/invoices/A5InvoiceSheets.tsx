@@ -52,6 +52,9 @@ table.a5-items td { height: 4.3mm; padding: 0 1mm; white-space: nowrap; overflow
 table.a5-items tbody { border-bottom: 0.2mm solid #bbb; }
 table.a5-items tbody:last-child { border-bottom: none; }
 table.a5-items td.a5-sub { padding-left: 4mm; color: #333; }
+table.a5-items td.a5-name { white-space: normal; height: auto; padding-top: 0.6mm; padding-bottom: 0.3mm; text-overflow: clip; }
+.a5-name-wrap { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere; line-height: 1.2; }
 table.a5-items tr.a5-off td { color: #b91c1c; }
 table.a5-items tr.a5-itot td { font-weight: 700; }
 .a5-r { text-align: right; }
@@ -74,6 +77,15 @@ table.a5-items tr.a5-itot td { font-weight: 700; }
   .a5-page:last-child { break-after: auto; page-break-after: auto; }
 }
 `;
+
+/** Characters of a name (with its HSN) that fit on one A5 line before it wraps. */
+export const A5_NAME_CHARS = 52;
+
+/** Rows a block takes on A5: its breakdown rows, the quantity × rate line, and a second name line when long. */
+export function a5Rows(b: { rows: number; description: string; hsn_sac?: string | null }): number {
+  const nameLen = b.description.length + (b.hsn_sac ? b.hsn_sac.length + 7 : 0);
+  return b.rows + 1 + (nameLen > A5_NAME_CHARS ? 1 : 0);
+}
 
 export function A5InvoiceSheets({
   invoice,
@@ -173,12 +185,22 @@ export function A5InvoiceSheets({
                 <tbody key={b.key} data-item={b.description}>
                   <tr>
                     <td className="a5-c">{b.sl}</td>
-                    <td title={b.description}>
-                      <b>{b.description}</b>
-                      {b.hsn_sac ? ` (HSN ${b.hsn_sac})` : ""} · Qty {qty(b.quantity)}
-                      {b.unit ? ` ${b.unit.toUpperCase()}` : ""} × {amt(b.unit_price)}
+                    {/* The name wraps onto a second line when long; quantity × rate has its own line so it is never cut */}
+                    <td className="a5-name" title={b.description}>
+                      <div className="a5-name-wrap">
+                        <b>{b.description}</b>
+                        {b.hsn_sac ? ` (HSN ${b.hsn_sac})` : ""}
+                      </div>
                     </td>
                     <td className="a5-r">{amt(b.gross)}</td>
+                  </tr>
+                  <tr>
+                    <td />
+                    <td className="a5-sub">
+                      Qty {qty(b.quantity)}
+                      {b.unit ? ` ${b.unit.toUpperCase()}` : ""} × {amt(b.unit_price)}
+                    </td>
+                    <td />
                   </tr>
                   {b.lineDiscount > 0 && (
                     <tr className="a5-off">
