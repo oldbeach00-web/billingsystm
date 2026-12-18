@@ -325,6 +325,24 @@ export const INDIAN_STATES = [
   "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal",
 ] as const;
 
+/** State for the first two digits of a GSTIN (as spelt in INDIAN_STATES). Mirrors private.gstin_state(). */
+const GSTIN_STATE_CODES: Record<string, (typeof INDIAN_STATES)[number]> = {
+  "01": "Jammu and Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh",
+  "05": "Uttarakhand", "06": "Haryana", "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh",
+  "10": "Bihar", "11": "Sikkim", "12": "Arunachal Pradesh", "13": "Nagaland", "14": "Manipur",
+  "15": "Mizoram", "16": "Tripura", "17": "Meghalaya", "18": "Assam", "19": "West Bengal",
+  "20": "Jharkhand", "21": "Odisha", "22": "Chhattisgarh", "23": "Madhya Pradesh", "24": "Gujarat",
+  "25": "Dadra and Nagar Haveli and Daman and Diu", "26": "Dadra and Nagar Haveli and Daman and Diu",
+  "27": "Maharashtra", "28": "Andhra Pradesh", "29": "Karnataka", "30": "Goa", "31": "Lakshadweep",
+  "32": "Kerala", "33": "Tamil Nadu", "34": "Puducherry", "35": "Andaman and Nicobar Islands",
+  "36": "Telangana", "37": "Andhra Pradesh", "38": "Ladakh",
+};
+
+/** The state a GSTIN belongs to, or "" when it has no known state code. */
+export function stateFromGstin(gstin: string | null | undefined): string {
+  return GSTIN_STATE_CODES[String(gstin ?? "").trim().slice(0, 2)] ?? "";
+}
+
 export type PaymentStatus = "paid" | "partially_paid" | "due";
 
 /** Status from amounts, compared in paise so float noise can't leave ₹0.00 due. */
