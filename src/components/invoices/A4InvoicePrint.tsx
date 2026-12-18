@@ -4,7 +4,14 @@ import { useState, useEffect, useRef } from "react";
 import { db } from "@/lib/db";
 import { X, Printer } from "lucide-react";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
-import { amountInWords, round2, splitGst } from "@/lib/billing";
+import { amountInWords } from "@/lib/billing";
+import {
+  breakdownLine,
+  breakdownTotals,
+  gstRateText,
+  paginateBlocks,
+  type BreakdownLine,
+} from "@/lib/invoiceBreakdown";
 import { sampleShopFields } from "@/lib/shopDetails";
 import type {
   Invoice,
@@ -50,8 +57,25 @@ interface A4InvoicePrintProps {
   onClose: () => void;
 }
 
-// Printed sheets hold at most this many items; the rest continue on the next page
-const ITEMS_PER_PAGE = 20;
+// Each item prints as a small "Details | Amount" block of 2–6 rows. Sheets
+// are filled by measured height (screen px at 96 dpi): on A4 the item and
+// item-total rows are ~22.5 px and the detail rows ~16 px; every A5 row is
+// 4.3 mm (16.3 px). The first A4 sheet has a taller header. The last sheet
+// keeps room for the totals, words, notes and signature.
+const A4_BUDGET = {
+  size: (b: BreakdownLine) => 45 + 16 * (b.rows - 2),
+  first: 660,
+  rest: 790,
+  totals: 380,
+};
+const A5_BUDGET = {
+  size: (b: BreakdownLine) => b.rows,
+  first: 34,
+  rest: 34,
+  totals: 12,
+};
+
+export type PrintBlock = BreakdownLine & { sl: number };
 
 type PaperSize = "A4" | "A5" | "80mm";
 const PAPER_LABELS: Record<PaperSize, string> = { A4: "A4", A5: "A5", "80mm": "3\" (80mm)" };
@@ -63,15 +87,6 @@ const PAPER_TITLES: Record<PaperSize, string> = {
 const PAPER_SIZE_KEY = "invoice_print_paper_size";
 
 type PrintItem = InvoiceItem & { product?: Product };
-
-// Everything taken off the line: its own discount plus its share of any
-// overall bill discount, so Qty × Rate − Discount = Total on every row.
-// GST is added after the discounts, so it's taken out of the total first.
-function lineDiscount(item: PrintItem): number {
-  const gross = Number(item.quantity) * Number(item.unit_price);
-  const net = Number(item.total_amount) - Number(item.tax_amount || 0);
-  return Math.max(0, Math.round((gross - net) * 100) / 100);
-}
 
 type SettingRow = {
   key: string;
@@ -273,14 +288,12 @@ export function A4InvoicePrint({
     ? 0
     : Number(invoice.amount_due ?? Math.max(0, totalAmt - paidAmt));
 
-  // GST is added on top of the discounted amount: CGST + SGST within the
-  // shop's state, IGST across states (invoice.supply_type, set when billed).
+  // CGST + SGST within the shop's state, IGST across states
+  // (invoice.supply_type, set when billed).
   const gstTotal = Number(invoice.tax_amount || 0);
   const hasGst = gstTotal > 0;
-  const gst = splitGst(gstTotal, invoice.supply_type);
-  const taxableAmt = round2(
-    Number(invoice.subtotal || 0) - Number(invoice.discount_amount || 0)
-  );
+  // Bills from 2026-12-19 on: prices include GST. Older bills: GST on top.
+  const inclusive = Boolean(invoice.prices_include_gst);
 
   const missingShopDetails = [
     !shopDetails.name && "shop name",
@@ -289,11 +302,22 @@ export function A4InvoicePrint({
   const sampleDetails = sampleShopFields(shopDetails);
 
   const items = invoice.items ?? [];
-  const pages: PrintItem[][] = [];
-  for (let i = 0; i < items.length; i += ITEMS_PER_PAGE) {
-    pages.push(items.slice(i, i + ITEMS_PER_PAGE));
-  }
-  if (pages.length === 0) pages.push([]);
+  const blocks: PrintBlock[] = items.map((item, i) => ({
+    ...breakdownLine(
+      {
+        ...item,
+        sku: item.product?.sku ?? null,
+        unit: item.product?.unit_of_measure ?? "",
+      },
+      inclusive,
+      invoice.supply_type,
+      i
+    ),
+    sl: i + 1,
+  }));
+  const totals = breakdownTotals(blocks, totalAmt, gstTotal, invoice.supply_type);
+  const pages = paginateBlocks(blocks, A4_BUDGET);
+  const a5Pages = paginateBlocks(blocks, A5_BUDGET);
 
   const logoUrl = /^https:\/\//i.test(shopDetails.logo ?? "") ? shopDetails.logo : "";
 
@@ -373,14 +397,14 @@ export function A4InvoicePrint({
           </div>
         )}
 
-        {/* A4 Document Wrapper: one sheet per ITEMS_PER_PAGE items */}
+        {/* A4 Document Wrapper: item blocks are spread over as many sheets as needed */}
         <div className="overflow-y-auto flex-1 p-6 bg-gray-100 dark:bg-gray-950 flex justify-center">
           {paperSize === "80mm" ? (
             <div ref={printRef}>
               <ThermalReceipt
                 invoice={invoice}
                 shopDetails={shopDetails}
-                lineDiscount={lineDiscount}
+                inclusive={inclusive}
                 payments={payments}
                 returnInfo={returnInfo ?? undefined}
               />
@@ -390,9 +414,9 @@ export function A4InvoicePrint({
               <A5InvoiceSheets
                 invoice={invoice}
                 shopDetails={shopDetails}
-                pages={pages}
-                itemsPerPage={ITEMS_PER_PAGE}
-                lineDiscount={lineDiscount}
+                pages={a5Pages}
+                totals={totals}
+                inclusive={inclusive}
                 returnInfo={returnInfo ?? undefined}
               />
             </div>
@@ -401,7 +425,6 @@ export function A4InvoicePrint({
               {pages.map((pageItems, pageIdx) => {
                 const isFirstPage = pageIdx === 0;
                 const isLastPage = pageIdx === pages.length - 1;
-                const firstSlNo = pageIdx * ITEMS_PER_PAGE + 1;
 
                 return (
                   <div
@@ -563,94 +586,92 @@ export function A4InvoicePrint({
 
                     )}
 
-                    {/* Product Table */}
+                    {/* Items: one "Details | Amount" block per item */}
                     <div className="overflow-hidden border border-gray-200 rounded-lg">
-                      <table className="items w-full text-xs">
+                      <table className="items w-full text-xs" data-breakdown>
                         <thead>
                           <tr className="bg-indigo-600 text-white font-semibold">
-                            <th className="py-2 px-2 text-center w-14 whitespace-nowrap">SL. No.</th>
-                            <th className="py-2 px-2 text-left">Item</th>
-                            <th className="py-2 px-2 text-right w-14">Qty</th>
-                            <th className="py-2 px-2 text-left w-14">Unit</th>
-                            <th className="py-2 px-2 text-right w-24">Rate</th>
-                            <th className="py-2 px-2 text-right w-24">Discount</th>
-                            {hasGst && (
-                              <th className="py-2 px-2 text-right w-24">GST</th>
-                            )}
-                            <th className="py-2 px-2 text-right w-28">Total</th>
+                            <th className="py-2 px-2 text-center w-12 whitespace-nowrap">SL</th>
+                            <th className="py-2 px-2 text-left">Details</th>
+                            <th className="py-2 px-2 text-right w-32">Amount</th>
                           </tr>
                         </thead>
 
-                        <tbody className="divide-y divide-gray-200">
-                          {pageItems.length > 0 ? (
-                            pageItems.map((item, idx) => {
-                              const discount = lineDiscount(item);
-
-                              return (
-                                <tr key={item.id || idx}>
-                                  <td className="py-1.5 px-2 text-gray-500 text-center">
-                                    {firstSlNo + idx}
-                                  </td>
-
-                                  <td className="py-1.5 px-2">
-                                    <span className="font-semibold text-gray-900">
-                                      {item.description}
-                                    </span>
-
-                                    {item.hsn_sac && (
-                                      <span className="text-[10px] text-gray-500">
-                                        {" "}· HSN: {item.hsn_sac}
-                                      </span>
-                                    )}
-
-                                    {item.product?.sku && (
-                                      <span className="text-[10px] text-gray-500">
-                                        {" "}· SKU: {item.product.sku}
-                                      </span>
-                                    )}
-                                  </td>
-
-                                  <td className="py-1.5 px-2 text-right font-medium">
-                                    {Number(item.quantity)}
-                                  </td>
-
-                                  <td className="py-1.5 px-2 text-gray-700">
-                                    {item.product?.unit_of_measure || "—"}
-                                  </td>
-
-                                  <td className="py-1.5 px-2 text-right text-gray-700">
-                                    {formatCurrency(Number(item.unit_price))}
-                                  </td>
-
-                                  <td className="py-1.5 px-2 text-right text-gray-700">
-                                    {discount > 0 ? formatCurrency(discount) : "—"}
-                                  </td>
-
-                                  {hasGst && (
-                                    <td className="py-1.5 px-2 text-right text-gray-700 whitespace-nowrap">
-                                      {Number(item.tax_rate) > 0
-                                        ? `${Number(item.tax_rate)}% · ${formatCurrency(Number(item.tax_amount))}`
-                                        : "—"}
-                                    </td>
+                        {pageItems.length > 0 ? (
+                          pageItems.map((b) => (
+                            <tbody key={b.key} data-item={b.description} className="border-b border-gray-200 last:border-b-0">
+                              <tr>
+                                <td className="pt-1.5 px-2 text-gray-500 text-center align-top">{b.sl}</td>
+                                <td className="pt-1.5 px-2">
+                                  <span className="font-semibold text-gray-900">{b.description}</span>
+                                  {b.hsn_sac && (
+                                    <span className="text-[10px] text-gray-500"> · HSN: {b.hsn_sac}</span>
                                   )}
-
-                                  <td className="py-1.5 px-2 text-right font-bold text-gray-900">
-                                    {formatCurrency(Number(item.total_amount))}
-                                  </td>
+                                  <span className="text-gray-600">
+                                    {" "}· Qty {b.quantity}{b.unit ? ` ${b.unit}` : ""} × {formatCurrency(b.unit_price)}
+                                  </span>
+                                </td>
+                                <td className="pt-1.5 px-2 text-right font-medium text-gray-900">
+                                  {formatCurrency(b.gross)}
+                                </td>
+                              </tr>
+                              {b.lineDiscount > 0 && (
+                                <tr className="text-red-600">
+                                  <td />
+                                  <td className="px-2 pl-5">Discount ({b.discountLabel})</td>
+                                  <td className="px-2 text-right">- {formatCurrency(b.lineDiscount)}</td>
                                 </tr>
-                              );
-                            })
-                          ) : (
+                              )}
+                              {b.overallShare > 0 && (
+                                <tr className="text-red-600">
+                                  <td />
+                                  <td className="px-2 pl-5">Bill discount (share)</td>
+                                  <td className="px-2 text-right">- {formatCurrency(b.overallShare)}</td>
+                                </tr>
+                              )}
+                              {b.tax_rate > 0 && (
+                                <>
+                                  <tr className="text-gray-700">
+                                    <td />
+                                    <td className="px-2 pl-5">Taxable value (excl. GST)</td>
+                                    <td className="px-2 text-right">{formatCurrency(b.taxable)}</td>
+                                  </tr>
+                                  <tr className="text-gray-700">
+                                    <td />
+                                    <td className="px-2 pl-5">
+                                      GST {b.tax_rate}% {inclusive ? "included" : "added"}
+                                      <span className="text-[10px] text-gray-500">
+                                        {" "}({gstRateText(b.tax_rate, invoice.supply_type)}
+                                        {invoice.supply_type === "inter"
+                                          ? ""
+                                          : `: ${formatCurrency(b.cgst)} + ${formatCurrency(b.sgst)}`})
+                                      </span>
+                                    </td>
+                                    <td className="px-2 text-right">
+                                      {inclusive ? "" : "+ "}
+                                      {formatCurrency(b.tax)}
+                                    </td>
+                                  </tr>
+                                </>
+                              )}
+                              <tr>
+                                <td />
+                                <td className="pb-1.5 px-2 pl-5 font-semibold text-gray-900">Item total</td>
+                                <td className="pb-1.5 px-2 text-right font-bold text-gray-900">
+                                  {formatCurrency(b.total)}
+                                </td>
+                              </tr>
+                            </tbody>
+                          ))
+                        ) : (
+                          <tbody>
                             <tr>
-                              <td
-                                colSpan={hasGst ? 8 : 7}
-                                className="py-4 text-center text-gray-400"
-                              >
+                              <td colSpan={3} className="py-4 text-center text-gray-400">
                                 No line items found.
                               </td>
                             </tr>
-                          )}
-                        </tbody>
+                          </tbody>
+                        )}
                       </table>
                     </div>
 
@@ -668,22 +689,18 @@ export function A4InvoicePrint({
                           <tbody>
                             <tr>
                               <td className="text-gray-600 font-medium">
-                                Subtotal:
+                                Subtotal (Qty × Price):
                               </td>
-
                               <td className="text-right font-semibold">
-                                {formatCurrency(Number(invoice.subtotal || 0))}
+                                {formatCurrency(totals.subtotal)}
                               </td>
                             </tr>
 
-                            {Number(invoice.discount_amount || 0) > 0 && (
+                            {totals.discount > 0 && (
                               <tr>
-                                <td className="text-red-600 font-medium">
-                                  Discount:
-                                </td>
-
+                                <td className="text-red-600 font-medium">Discount:</td>
                                 <td className="text-right font-semibold text-red-600">
-                                  - {formatCurrency(Number(invoice.discount_amount))}
+                                  - {formatCurrency(totals.discount)}
                                 </td>
                               </tr>
                             )}
@@ -692,17 +709,17 @@ export function A4InvoicePrint({
                               <>
                                 <tr>
                                   <td className="text-gray-600 font-medium">
-                                    Taxable Amount:
+                                    Taxable value (excl. GST):
                                   </td>
                                   <td className="text-right font-semibold">
-                                    {formatCurrency(taxableAmt)}
+                                    {formatCurrency(totals.taxable)}
                                   </td>
                                 </tr>
                                 {invoice.supply_type === "inter" ? (
                                   <tr>
                                     <td className="text-gray-600 font-medium">IGST:</td>
                                     <td className="text-right font-semibold">
-                                      {formatCurrency(gst.igst)}
+                                      {formatCurrency(totals.igst)}
                                     </td>
                                   </tr>
                                 ) : (
@@ -710,35 +727,35 @@ export function A4InvoicePrint({
                                     <tr>
                                       <td className="text-gray-600 font-medium">CGST:</td>
                                       <td className="text-right font-semibold">
-                                        {formatCurrency(gst.cgst)}
+                                        {formatCurrency(totals.cgst)}
                                       </td>
                                     </tr>
                                     <tr>
                                       <td className="text-gray-600 font-medium">SGST:</td>
                                       <td className="text-right font-semibold">
-                                        {formatCurrency(gst.sgst)}
+                                        {formatCurrency(totals.sgst)}
                                       </td>
                                     </tr>
                                   </>
                                 )}
                                 <tr>
                                   <td className="text-gray-600 font-medium">
-                                    Total GST:
+                                    {inclusive ? "Total GST (included):" : "Total GST (added):"}
                                   </td>
                                   <td className="text-right font-semibold">
-                                    {formatCurrency(gstTotal)}
+                                    {formatCurrency(totals.gst)}
                                   </td>
                                 </tr>
                               </>
                             )}
 
-                            <tr className="border-t border-gray-300 font-bold bg-white text-sm">
+                            <tr className="border-t border-gray-300 font-bold bg-white text-sm" data-final>
                               <td className="text-gray-900 py-2">
-                                Grand Total:
+                                Final Amount:
                               </td>
 
                               <td className="text-right text-indigo-600 py-2">
-                                {formatCurrency(totalAmt)}
+                                {formatCurrency(totals.final)}
                               </td>
                             </tr>
 

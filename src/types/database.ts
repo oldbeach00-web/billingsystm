@@ -134,6 +134,8 @@ export interface Invoice {
   /** overall discount as entered: a % or a fixed ₹ amount */
   overall_discount_type?: "percent" | "amount";
   overall_discount_value?: number | null;
+  /** true: unit prices include GST (bills from 2026-12-19); false: GST added on top */
+  prices_include_gst?: boolean;
   total_amount: number;
   amount_paid: number;
   amount_due: number;

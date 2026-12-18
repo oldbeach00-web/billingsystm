@@ -1,9 +1,11 @@
 /**
  * Sales Returns (credit notes) and Purchase Returns (debit notes).
- * The value maths mirrors private.return_line_value() in
- * supabase/migrations/20261218000000_returns.sql, which is authoritative.
+ * The value maths mirrors private.return_line_value() and (bills whose price
+ * includes GST) private.sales_return_line_value() in
+ * supabase/migrations/20261218000000_returns.sql and 20261219000000_gst_inclusive_prices.sql,
+ * which are authoritative.
  */
-import { round2, toPaise, type SupplyType } from "@/lib/billing";
+import { lineGst, round2, toPaise, type SupplyType } from "@/lib/billing";
 
 export type ReturnKind = "sales" | "purchase";
 
@@ -34,9 +36,20 @@ export const remainingQty = (l: ReturnableLine) => round2(l.quantity - l.returne
  * after discounts, GST at the invoiced rate. The last units take exactly
  * what is left, so all returns of a line add up to the line.
  */
-export function returnLineValue(l: ReturnableLine, qty: number, supply: SupplyType): { taxable: number; tax: number; total: number } {
+export function returnLineValue(
+  l: ReturnableLine,
+  qty: number,
+  supply: SupplyType,
+  pricesIncludeGst = false
+): { taxable: number; tax: number; total: number } {
   if (!(qty > 0)) return { taxable: 0, tax: 0, total: 0 };
   const isRest = toPaise(qty) === toPaise(remainingQty(l));
+  if (pricesIncludeGst && !isRest) {
+    // a bill whose price includes GST: the units' share of what was paid,
+    // with the GST inside it taken out (private.sales_return_line_value)
+    const { taxable, tax } = lineGst(round2(((l.taxable + l.tax) * qty) / l.quantity), l.tax_rate, supply, true);
+    return { taxable, tax, total: round2(taxable + tax) };
+  }
   const share = round2((l.taxable * qty) / l.quantity);
   const taxable = isRest ? round2(l.taxable - l.returned_taxable) : share;
   const tax = isRest

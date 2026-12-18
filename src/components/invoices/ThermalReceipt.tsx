@@ -5,6 +5,7 @@ import { formatDate } from "@/lib/utils";
 import { amountInWords, gstByRate, round2, splitGst } from "@/lib/billing";
 import type { Customer, Invoice, InvoiceItem, PaymentMethod, Product } from "@/types/database";
 import type { ShopDetails } from "@/components/invoices/A4InvoicePrint";
+import { breakdownLine } from "@/lib/invoiceBreakdown";
 
 type PrintItem = InvoiceItem & { product?: Product };
 
@@ -18,7 +19,8 @@ export interface ReceiptPayment {
 interface ThermalReceiptProps {
   invoice: Invoice & { customer?: Customer; items?: PrintItem[] };
   shopDetails: ShopDetails;
-  lineDiscount: (item: PrintItem) => number;
+  /** prices include GST (bills from 2026-12-19 on); older bills add GST on top */
+  inclusive: boolean;
   /** Payments on this invoice; null while they're still loading */
   payments: ReceiptPayment[] | null;
   /** Sales returns against this invoice: part that settled the bill, total, note numbers */
@@ -202,7 +204,7 @@ table.th-gst th { font-weight: 700; border-bottom: 1px solid #000; }
 export function ThermalReceipt({
   invoice,
   shopDetails,
-  lineDiscount,
+  inclusive,
   payments,
   returnInfo,
 }: ThermalReceiptProps) {
@@ -222,7 +224,14 @@ export function ThermalReceipt({
   const hasGst = gstTotal > 0;
   const gst = splitGst(gstTotal, invoice.supply_type);
   const isInter = invoice.supply_type === "inter";
-  const taxableAmt = round2(Number(invoice.subtotal || 0) - discountAmt);
+  // value before GST: the bill total less its GST (right for both kinds of bill)
+  const taxableAmt = round2(totalAmt - gstTotal);
+  // Everything taken off a line: its own discount plus its share of the bill
+  // discount, so Qty × Rate − Disc = Amount on every line.
+  const lineDiscount = (item: PrintItem) => {
+    const b = breakdownLine(item, inclusive, invoice.supply_type);
+    return round2(b.lineDiscount + b.overallShare);
+  };
   const lineDiscountTotal = round2(items.reduce((s, it) => s + lineDiscount(it), 0));
   const totalQty = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
 
@@ -324,7 +333,7 @@ export function ThermalReceipt({
               item.hsn_sac && `HSN ${item.hsn_sac}`,
               hasGst &&
                 Number(item.tax_rate) > 0 &&
-                `GST ${Number(item.tax_rate)}% ${amt(Number(item.tax_amount))}`,
+                `GST ${Number(item.tax_rate)}%${inclusive ? " incl." : ""} ${amt(Number(item.tax_amount))}`,
             ].filter(Boolean);
 
             return [
@@ -370,22 +379,22 @@ export function ThermalReceipt({
       {hasGst && (
         <>
           <div className="th-kv">
-            <span>Taxable amount</span>
+            <span>Taxable amount (excl. GST)</span>
             <span>{amt(taxableAmt)}</span>
           </div>
           {isInter ? (
             <div className="th-kv">
-              <span>IGST</span>
+              <span>IGST{inclusive ? " (incl.)" : ""}</span>
               <span>{amt(gst.igst)}</span>
             </div>
           ) : (
             <>
               <div className="th-kv">
-                <span>CGST</span>
+                <span>CGST{inclusive ? " (incl.)" : ""}</span>
                 <span>{amt(gst.cgst)}</span>
               </div>
               <div className="th-kv">
-                <span>SGST</span>
+                <span>SGST{inclusive ? " (incl.)" : ""}</span>
                 <span>{amt(gst.sgst)}</span>
               </div>
             </>

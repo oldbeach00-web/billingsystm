@@ -7,7 +7,8 @@ import { db } from '@/lib/db';
 import type { Category, Product } from "@/types/database";
 import { Loader2, ArrowLeft, Save, AlertCircle } from "lucide-react";
 import Link from "next/link";
-import { isValidGstRate } from "@/lib/billing";
+import { isValidGstRate, lineGst } from "@/lib/billing";
+import { formatCurrency } from "@/lib/utils";
 import { GstRateInput } from "@/components/GstRateInput";
 
 /** Common units offered as suggestions; any other unit can be typed. */
@@ -379,7 +380,14 @@ export function ProductForm({ initialData }: ProductFormProps) {
                 />
                 {gstApplicable && (
                   <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    Price before GST. {formData.tax_rate}% GST is added on the bill.
+                    Price including GST (MRP): the customer pays this.
+                    {Number(formData.unit_price) > 0 && (
+                      <>
+                        {" "}It holds {formData.tax_rate}% GST: taxable{" "}
+                        {formatCurrency(lineGst(Number(formData.unit_price), Number(formData.tax_rate), "intra", true).taxable)}
+                        {" "}+ GST {formatCurrency(lineGst(Number(formData.unit_price), Number(formData.tax_rate), "intra", true).tax)}.
+                      </>
+                    )}
                   </p>
                 )}
               </div>

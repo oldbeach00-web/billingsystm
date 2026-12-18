@@ -92,6 +92,8 @@ interface Doc {
   overallValue: number;
   /** purchase only: did this invoice add its items to stock? */
   stockUpdated: boolean;
+  /** customer bill whose prices include GST (purchase invoices: GST on top) */
+  inclusive?: boolean;
 }
 
 interface HistoryRow {
@@ -126,7 +128,7 @@ async function loadDoc(kind: Kind, id: string) {
     const [{ data: inv, error: e1 }, { data: items, error: e2 }] = await Promise.all([
       db
         .from("invoices")
-        .select("invoice_number, status, issue_date, due_date, notes, supply_type, total_amount, tax_amount, amount_paid, overall_discount_type, overall_discount_value, subtotal, discount_amount, customer:customers(name)")
+        .select("invoice_number, status, issue_date, due_date, notes, supply_type, total_amount, tax_amount, amount_paid, overall_discount_type, overall_discount_value, subtotal, discount_amount, prices_include_gst, customer:customers(name)")
         .eq("id", id)
         .single(),
       db
@@ -141,7 +143,7 @@ async function loadDoc(kind: Kind, id: string) {
       invoice_number: string; status: string; issue_date: string; due_date: string; notes: string | null;
       supply_type: string | null; total_amount: number; tax_amount: number; amount_paid: number;
       overall_discount_type: string | null; overall_discount_value: number | null; subtotal: number;
-      discount_amount: number; customer: { name: string } | null;
+      discount_amount: number; prices_include_gst: boolean | null; customer: { name: string } | null;
     };
     const overallType: DiscountType = i.overall_discount_type === "amount" ? "amount" : "percent";
     const doc: Doc & { status: string } = {
@@ -164,6 +166,8 @@ async function loadDoc(kind: Kind, id: string) {
           ? clampNumber(round2((Number(i.discount_amount || 0) / Number(i.subtotal)) * 100), 0, 100)
           : 0,
       stockUpdated: true,
+      // bills from 2026-12-19 on: the price includes GST
+      inclusive: Boolean(i.prices_include_gst),
     };
     const lines: EditLine[] = (items as unknown as {
       id: string; product_id: string | null; hsn_sac: string | null; description: string; quantity: number;
@@ -300,7 +304,7 @@ function EditorForm({
     tax_rate: l.tax_rate,
   });
   const overallValue = num(overallInput);
-  const priced = priceLines(lines.map(asInput), { type: overallType, value: overallValue }, supply);
+  const priced = priceLines(lines.map(asInput), { type: overallType, value: overallValue }, supply, Boolean(doc.inclusive));
   const total = round2(priced.reduce((s, a) => s + a.total_amount, 0));
   const tax = round2(priced.reduce((s, a) => s + a.tax_amount, 0));
   const taxable = round2(priced.reduce((s, a) => s + a.taxable_amount, 0));
@@ -771,7 +775,7 @@ function EditorForm({
                   className="w-32"
                 />
               </div>
-              <Row label="Taxable value" value={taxable} />
+              <Row label={doc.inclusive ? "Taxable value (excl. GST)" : "Taxable value"} value={taxable} />
               {supply === "inter" ? <Row label="IGST" value={gst.igst} /> : (<><Row label="CGST" value={gst.cgst} /><Row label="SGST" value={gst.sgst} /></>)}
               <Row label="Saved total" value={doc.total} muted />
               <Row label="New total" value={total} strong />
