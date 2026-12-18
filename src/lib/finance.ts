@@ -293,6 +293,9 @@ export function check(error: { message?: string; code?: string } | null, what: s
       `${what}: the finance tables are missing. Apply supabase/migrations/20261117000000_finance_modules.sql first.`
     );
   }
+  if (error.code === "23505" && error.message?.includes("supplier_bills_number_unique")) {
+    throw new Error("This supplier already has a bill with that bill number.");
+  }
   throw new Error(error.message || what);
 }
 
