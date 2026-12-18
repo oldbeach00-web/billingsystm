@@ -584,7 +584,9 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
   const pl = profit.cash;
   w.keyValues([
     { label: "Sales (before GST)", value: rupees(profit.salesExGst) },
-    { label: "Cost of goods sold (at current purchase prices)", value: rupees(-profit.costOfGoods) },
+    ...(profit.returnsExGst > 0 ? [{ label: "Less: goods returned (before GST)", value: rupees(-profit.returnsExGst) }] : []),
+    { label: "Cost of goods sold (cost when sold)", value: rupees(-profit.costOfGoods) },
+    ...(profit.returnedCost > 0 ? [{ label: "Add back: cost of goods returned", value: rupees(profit.returnedCost) }] : []),
     { label: "Gross profit on the day's sales", value: rupees(profit.grossProfit), total: true },
   ]);
   if (profit.linesWithoutCost) {

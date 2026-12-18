@@ -73,10 +73,27 @@ interface SupplierRefundTax {
   bill: { amount: number; tax_amount: number | null } | null;
 }
 
+/** A bill line's quantity and cost: the cost per unit saved when billed, else the product's current cost */
+interface CostLine {
+  id: string;
+  invoice_id: string;
+  product_id: string | null;
+  quantity: number;
+  unit_cost: number | null;
+  product: { cost_price: number | null } | null;
+}
+interface ReturnLine {
+  return_id: string;
+  invoice_item_id: string | null;
+  quantity: number;
+}
+const lineCost = (l: CostLine | undefined) =>
+  !l || !l.product_id ? null : l.unit_cost != null ? Number(l.unit_cost) : l.product?.cost_price != null ? Number(l.product.cost_price) : null;
+
 const share = (tax: number, total: number) => (total > 0 && tax > 0 ? tax / total : 0);
 
 const loadPage = async () => {
-  const [ledger, entries, invoices, bills, salaries, payments, supplierPayments, salesReturns, purchaseReturns, customerRefunds, supplierRefunds] = await Promise.all([
+  const [ledger, entries, invoices, bills, salaries, payments, supplierPayments, salesReturns, purchaseReturns, customerRefunds, supplierRefunds, costLines, returnLines] = await Promise.all([
     loadAll<LedgerRow>("money_ledger", "entry_date"),
     loadAll<FinanceEntry>("finance_entries", "entry_date"),
     loadAll<BilledInvoice>("invoices", "issue_date", true, (q) =>
@@ -103,6 +120,13 @@ const loadPage = async () => {
     ),
     loadAll<SupplierRefundTax>("supplier_refunds", "id", true, (q) =>
       q.select("id, supplier_bill_id, note, bill:supplier_bills!supplier_bill_id(amount, tax_amount)")
+    ),
+    // Bill lines and returned lines, for the cost of goods sold
+    loadAll<CostLine>("invoice_items", "id", true, (q) =>
+      q.select("id, invoice_id, product_id, quantity, unit_cost, product:products(cost_price)")
+    ),
+    loadAll<ReturnLine>("sales_return_items", "id", true, (q) =>
+      q.select("id, return_id, invoice_item_id, quantity")
     ),
   ]);
   const gstShare = new Map<string, number>();
@@ -135,7 +159,7 @@ const loadPage = async () => {
       : share(Number(r.bill?.tax_amount || 0), Number(r.bill?.amount || 0));
     if (s > 0) supplierGstShare.set(r.id, s);
   }
-  return { ledger, entries, invoices, bills, salaries, gstShare, supplierGstShare, salesReturns, purchaseReturns };
+  return { ledger, entries, invoices, bills, salaries, gstShare, supplierGstShare, salesReturns, purchaseReturns, costLines, returnLines };
 };
 
 function Row({
@@ -179,6 +203,8 @@ export default function ProfitLossPage() {
     supplierGstShare: new Map<string, number>(),
     salesReturns: [] as SalesReturnTax[],
     purchaseReturns: [] as PurchaseReturnTax[],
+    costLines: [] as CostLine[],
+    returnLines: [] as ReturnLine[],
   });
 
   const [from, setFrom] = useState(() => {
@@ -216,6 +242,21 @@ export default function ProfitLossPage() {
       periodBills.reduce((s, b) => s + Number(b.tax_amount || 0), 0) - purchRet.reduce((s, r) => s + Number(r.tax_amount), 0)
     );
     const purchases = round2(grossPurchases - purchaseReturns);
+    // Cost of goods sold: each line sold in the period at its cost when billed (older lines:
+    // today's cost price), less the cost of goods customers brought back in the period
+    const billedIds = new Set(billed.map((i) => i.id));
+    const soldLines = data.costLines.filter((l) => billedIds.has(l.invoice_id));
+    const grossCost = round2(soldLines.reduce((s, l) => s + Number(l.quantity) * (lineCost(l) ?? 0), 0));
+    const linesWithoutCost = soldLines.filter((l) => !lineCost(l)).length;
+    const lineById = new Map(data.costLines.map((l) => [l.id, l]));
+    const retIds = new Set(salesRet.map((r) => r.id));
+    const returnedCost = round2(
+      data.returnLines
+        .filter((r) => retIds.has(r.return_id))
+        .reduce((s, r) => s + Number(r.quantity) * (lineCost(r.invoice_item_id ? lineById.get(r.invoice_item_id) : undefined) ?? 0), 0)
+    );
+    const costOfGoods = round2(grossCost - returnedCost);
+    const grossProfit = round2(sales - costOfGoods);
     // Salaries by the month they are for (not the day they were paid)
     const salaries = round2(
       data.salaries
@@ -233,9 +274,14 @@ export default function ProfitLossPage() {
       inputGst,
       otherIncome: all.otherIncome,
       purchases,
+      grossCost,
+      returnedCost,
+      costOfGoods,
+      grossProfit,
+      linesWithoutCost,
       salaries,
       expenses: all.expenses,
-      net: round2(sales + all.otherIncome - purchases - salaries - all.expenses),
+      net: round2(grossProfit + all.otherIncome - salaries - all.expenses),
     };
   }, [data, from, to]);
 
@@ -351,8 +397,9 @@ export default function ProfitLossPage() {
               <div className={cn(cardClass, "p-5")}>
                 <h3 className="font-semibold text-gray-900 dark:text-white mb-1">Billed basis (all modes)</h3>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-                  Sales and purchases by bill date and salaries by the month they are for, including amounts not
-                  yet collected or paid. Other income and expenses are by entry date.
+                  Sales by bill date, less what those goods cost when they were sold, and salaries by the month
+                  they are for, including amounts not yet collected or paid. Other income and expenses are by
+                  entry date.
                 </p>
                 <div className="text-gray-700 dark:text-gray-300">
                   {accrual.salesReturns > 0 ? (
@@ -364,16 +411,17 @@ export default function ProfitLossPage() {
                   ) : (
                     <Row label="Sales billed (excluding GST)" amount={accrual.sales} />
                   )}
-                  <Row label="Other income" amount={accrual.otherIncome} />
-                  {accrual.purchaseReturns > 0 ? (
+                  {accrual.returnedCost > 0 ? (
                     <>
-                      <Row label="Purchases billed by suppliers (excluding GST)" amount={accrual.grossPurchases} negative />
-                      <Row label="Less: goods sent back to suppliers" amount={accrual.purchaseReturns} indent />
-                      <Row label="Net purchases (excluding GST)" amount={accrual.purchases} negative />
+                      <Row label="Cost of goods sold" amount={accrual.grossCost} negative />
+                      <Row label="Less: cost of goods returned by customers" amount={accrual.returnedCost} indent />
+                      <Row label="Net cost of goods sold" amount={accrual.costOfGoods} negative />
                     </>
                   ) : (
-                    <Row label="Purchases billed by suppliers (excluding GST)" amount={accrual.purchases} negative />
+                    <Row label="Cost of goods sold" amount={accrual.costOfGoods} negative />
                   )}
+                  <Row label={accrual.grossProfit >= 0 ? "Gross profit" : "Gross loss"} amount={Math.abs(accrual.grossProfit)} negative={accrual.grossProfit < 0} strong />
+                  <Row label="Other income" amount={accrual.otherIncome} />
                   <Row label="Staff salaries" amount={accrual.salaries} negative />
                   <Row label="Other expenses" amount={accrual.expenses} negative />
                   <Row
@@ -382,6 +430,18 @@ export default function ProfitLossPage() {
                     negative={accrual.net < 0}
                     strong
                   />
+                  <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                    Each bill line counts the product&apos;s cost price on the day it was sold. Lines billed before
+                    this was added use today&apos;s cost price.
+                    {accrual.linesWithoutCost > 0 &&
+                      ` ${accrual.linesWithoutCost} line${accrual.linesWithoutCost === 1 ? " has" : "s have"} no cost price, so no cost is counted for ${accrual.linesWithoutCost === 1 ? "it" : "them"}.`}
+                  </p>
+                  {accrual.purchases !== 0 && (
+                    <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                      Stock bought from suppliers in this period, after returns and excluding GST:{" "}
+                      {formatCurrency(accrual.purchases)}. It is counted as a cost when the goods are sold.
+                    </p>
+                  )}
                   {accrual.inputGst !== 0 && (
                     <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
                       GST on purchase invoices in this period, after returns: {formatCurrency(accrual.inputGst)}. It can be

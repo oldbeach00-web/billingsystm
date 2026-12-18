@@ -291,7 +291,9 @@ function ReportView({ report }: { report: DailyReport }) {
         </Section>
         <Section title="Profit & Loss for the Day">
           <Line label="Sales before GST" value={money(profit.salesExGst)} />
-          <Line label="Cost of goods sold" value={money(-profit.costOfGoods)} />
+          {profit.returnsExGst > 0 && <Line label="Less: goods returned (before GST)" value={money(-profit.returnsExGst)} />}
+          <Line label="Cost of goods sold (cost when sold)" value={money(-profit.costOfGoods)} />
+          {profit.returnedCost > 0 && <Line label="Add back: cost of goods returned" value={money(profit.returnedCost)} />}
           <Line label="Gross profit on sales" value={money(profit.grossProfit)} strong />
           <Line label="Total income (cash basis)" value={money(profit.cash.totalIncome)} />
           <Line label="Total spent (cash basis)" value={money(-profit.cash.totalExpenses)} />
