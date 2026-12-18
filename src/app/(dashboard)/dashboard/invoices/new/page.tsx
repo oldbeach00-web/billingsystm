@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
 import { productForCode } from "@/lib/barcode";
+import { asPriceType, PRICE_TYPE_LABEL, productPrice, type PriceType } from "@/lib/priceType";
 import { GstRateInput } from "@/components/GstRateInput";
 import { DiscountInput } from "@/components/DiscountInput";
 import {
@@ -99,6 +100,7 @@ type DraftInvoiceRow = {
   discount_amount: number;
   overall_discount_type: string | null;
   overall_discount_value: number | null;
+  price_type: string | null;
   customer: Customer | null;
   items: {
     product_id: string | null;
@@ -155,14 +157,14 @@ function computeLine(
   };
 }
 
-function newLineItem(product?: Product): BillLineItem {
+function newLineItem(product?: Product, priceType: PriceType = "retail"): BillLineItem {
   const draft = {
     id: crypto.randomUUID(),
     product_id: product?.id ?? null,
     product,
     description: product?.name ?? "",
     quantity: 1,
-    unit_price: product?.unit_price ?? 0,
+    unit_price: product ? productPrice(product, priceType) ?? Number(product.unit_price) : 0,
     discount_type: "percent" as DiscountType,
     discount_percentage: 0,
     discount_value: 0,
@@ -206,6 +208,8 @@ export default function NewInvoicePage() {
   const [globalDiscount, setGlobalDiscount] = useState(0);
   // Overall discount as a % of the bill or a fixed ₹ amount
   const [globalDiscountType, setGlobalDiscountType] = useState<DiscountType>("percent");
+  // Retail or Wholesale bill: decides which product price new lines use
+  const [priceType, setPriceType] = useState<PriceType>("retail");
 
   // Stage 6 Payment state: the bill can be paid by Cash, UPI or both
   const [cashInput, setCashInput] = useState("0");
@@ -263,7 +267,7 @@ export default function NewInvoicePage() {
       if (fromDraftId) {
         const { data: draftData, error: draftErr } = await db
           .from("invoices")
-          .select("id, invoice_number, status, issue_date, due_date, notes, subtotal, discount_amount, overall_discount_type, overall_discount_value, customer:customers(*), items:invoice_items(product_id, description, quantity, unit_price, discount_type, discount_percentage, discount_amount, tax_rate)")
+          .select("id, invoice_number, status, issue_date, due_date, notes, subtotal, discount_amount, overall_discount_type, overall_discount_value, price_type, customer:customers(*), items:invoice_items(product_id, description, quantity, unit_price, discount_type, discount_percentage, discount_amount, tax_rate)")
           .eq("id", fromDraftId)
           .maybeSingle();
         if (cancelled) return;
@@ -328,6 +332,7 @@ export default function NewInvoicePage() {
           setIssueDate(localDateString());
           setDueDate(draftInv.due_date);
           setNotes(draftInv.notes ?? "");
+          setPriceType(asPriceType(draftInv.price_type));
           setCashInput("0");
           setUpiInput("0");
           setSourceDraft({ id: draftInv.id, invoice_number: draftInv.invoice_number });
@@ -355,6 +360,7 @@ export default function NewInvoicePage() {
             upiInput?: string;
             paidAmountInput?: string; // drafts saved before split payments
             sourceDraft?: SourceDraft | null;
+            priceType?: PriceType;
           };
 
           // Re-link product objects from freshly loaded products
@@ -402,6 +408,7 @@ export default function NewInvoicePage() {
           setCashInput(saved.cashInput ?? saved.paidAmountInput ?? "0");
           setUpiInput(saved.upiInput ?? "0");
           setSourceDraft(saved.sourceDraft ?? null);
+          setPriceType(asPriceType(saved.priceType));
           setDraftRestored(true);
         }
       } catch {
@@ -440,6 +447,7 @@ export default function NewInvoicePage() {
         cashInput,
         upiInput,
         sourceDraft,
+        priceType,
       };
 
       try {
@@ -466,6 +474,7 @@ export default function NewInvoicePage() {
     cashInput,
     upiInput,
     sourceDraft,
+    priceType,
     isLoading,
   ]);
 
@@ -496,6 +505,7 @@ export default function NewInvoicePage() {
     setUpiInput("0");
     setDraftRestored(false);
     setSourceDraft(null);
+    setPriceType("retail");
     setError(null);
   };
 
@@ -634,6 +644,14 @@ export default function NewInvoicePage() {
   // ─── Line item handlers ─────────────────────────────────────────────────
 
   const addProduct = (product: Product) => {
+    if (productPrice(product, priceType) === null) {
+      setError(
+        `"${product.name}" has no wholesale price yet. Add it under Products → Edit, or make this a Retail bill.`
+      );
+      setProductSearch("");
+      setShowProductDropdown(false);
+      return;
+    }
     const existing = lines.findIndex(
       (l) => l.product_id === product.id
     );
@@ -647,7 +665,7 @@ export default function NewInvoicePage() {
     } else {
       setLines((prev) => [
         ...prev,
-        newLineItem(product),
+        newLineItem(product, priceType),
       ]);
     }
 
@@ -660,6 +678,28 @@ export default function NewInvoicePage() {
       ...prev,
       newLineItem(),
     ]);
+
+  // Make the whole bill Retail or Wholesale: product lines take that price
+  // (a price typed by hand on a product line is replaced)
+  const switchPriceType = (type: PriceType) => {
+    if (type === priceType) return;
+    const missing = lines
+      .filter((l) => l.product && productPrice(l.product, type) === null)
+      .map((l) => l.description.trim() || l.product?.name || "item");
+    if (missing.length > 0) {
+      setError(
+        `No wholesale price yet for: ${missing.join(", ")}. Add it under Products → Edit, or remove ${missing.length > 1 ? "those items" : "that item"} first.`
+      );
+      return;
+    }
+    setLines((prev) =>
+      prev.map((l) =>
+        l.product ? computeLine({ ...l, unit_price: productPrice(l.product, type) ?? l.unit_price }) : l
+      )
+    );
+    setPriceType(type);
+    setError(null);
+  };
 
   const removeLine = (id: string) => {
     setLines((prev) =>
@@ -924,6 +964,7 @@ export default function NewInvoicePage() {
           p_notes: notes || null,
           p_items: itemsPayload,
           // One payment row per method, e.g. ₹200 UPI + ₹300 Cash
+          p_price_type: priceType,
           p_payments: isDraft
             ? []
             : [
@@ -1131,9 +1172,36 @@ export default function NewInvoicePage() {
           <div className="lg:col-span-2 space-y-6">
             {/* Customer Section */}
             <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5">
-              <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-4">
-                Customer
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                  Customer
+                </h3>
+                <div className="flex items-center gap-2" data-price-type={priceType}>
+                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Bill type</span>
+                  <div role="radiogroup" aria-label="Bill type" className="inline-flex rounded-lg border border-gray-300 dark:border-gray-600 overflow-hidden text-sm font-medium">
+                    {(["retail", "wholesale"] as PriceType[]).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        role="radio"
+                        aria-checked={priceType === t}
+                        onClick={() => switchPriceType(t)}
+                        className={cn(
+                          "px-3 py-1.5 transition-colors",
+                          priceType === t
+                            ? t === "wholesale"
+                              ? "bg-amber-500 text-white"
+                              : "bg-indigo-600 text-white"
+                            : "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-600"
+                        )}
+                        title={t === "wholesale" ? "Use each product's wholesale price" : "Use each product's retail price"}
+                      >
+                        {PRICE_TYPE_LABEL[t]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
 
               {customer.is_walk_in ? (
                 <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
@@ -1457,9 +1525,9 @@ export default function NewInvoicePage() {
 
                                 <div className="text-right">
                                   <p className="text-sm font-medium text-gray-900 dark:text-white">
-                                    {formatCurrency(
-                                      p.unit_price
-                                    )}
+                                    {productPrice(p, priceType) === null
+                                      ? "No wholesale price"
+                                      : formatCurrency(productPrice(p, priceType) ?? 0)}
                                   </p>
                                 </div>
                               </div>
@@ -1563,23 +1631,23 @@ export default function NewInvoicePage() {
                             className={cn(
                               "w-full px-2 py-1.5 text-sm text-right border rounded dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500",
                               line.product &&
-                                Number(line.unit_price) !== Number(line.product.unit_price)
+                                Number(line.unit_price) !== Number(productPrice(line.product, priceType) ?? line.product.unit_price)
                                 ? "border-amber-400 bg-amber-50 dark:border-amber-500"
                                 : "border-gray-200 dark:border-gray-600"
                             )}
                           />
                           {/* A changed price is allowed (bargaining, offers) but made visible */}
                           {line.product &&
-                            Number(line.unit_price) !== Number(line.product.unit_price) && (
+                            Number(line.unit_price) !== Number(productPrice(line.product, priceType) ?? line.product.unit_price) && (
                               <button
                                 type="button"
                                 onClick={() =>
-                                  updateLine(line.id, "unit_price", Number(line.product?.unit_price ?? 0))
+                                  updateLine(line.id, "unit_price", Number(productPrice(line.product, priceType) ?? line.product?.unit_price ?? 0))
                                 }
                                 className="mt-0.5 block w-full text-right text-[10px] text-amber-700 dark:text-amber-400 hover:underline"
                                 title="Reset to the product's price"
                               >
-                                List {formatCurrency(Number(line.product.unit_price))} ↺
+                                {PRICE_TYPE_LABEL[priceType]} {formatCurrency(Number(productPrice(line.product, priceType) ?? line.product.unit_price))} ↺
                               </button>
                             )}
                         </td>
@@ -2041,6 +2109,7 @@ export default function NewInvoicePage() {
           taxableAmount={taxableAmount}
           gstAmount={gstAmount}
           pricesIncludeGst={NEW_INVOICES_INCLUDE_GST}
+          priceType={priceType}
           supplyType={supplyType}
           grandTotal={grandTotal}
           paidAmount={paidAmount}

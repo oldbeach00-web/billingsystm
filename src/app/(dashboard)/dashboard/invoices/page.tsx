@@ -1,5 +1,6 @@
 "use client";
 
+import type { PriceType } from "@/lib/priceType";
 import { useState, useEffect, useCallback } from "react";
 import { db } from "@/lib/db";
 import type { Invoice, Customer, InvoiceItem, Product } from "@/types/database";
@@ -61,6 +62,8 @@ export default function InvoicesPage() {
   const [debouncedCustomerFilter, setDebouncedCustomerFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [kindFilter, setKindFilter] = useState<CustomerKindFilter>("all");
+  // Retail / Wholesale bills
+  const [priceTypeFilter, setPriceTypeFilter] = useState<"all" | PriceType>("all");
   const [startDateFilter, setStartDateFilter] = useState("");
   const [endDateFilter, setEndDateFilter] = useState("");
 
@@ -109,6 +112,10 @@ export default function InvoicesPage() {
 
       if (statusFilter !== "all") {
         query = query.eq("status", statusFilter);
+      }
+
+      if (priceTypeFilter !== "all") {
+        query = query.eq("price_type", priceTypeFilter);
       }
 
       if (kindFilter !== "all") {
@@ -237,6 +244,7 @@ export default function InvoicesPage() {
     debouncedSearch,
     statusFilter,
     kindFilter,
+    priceTypeFilter,
     startDateFilter,
     endDateFilter,
     debouncedCustomerFilter,
@@ -347,6 +355,7 @@ export default function InvoicesPage() {
     setCustomerFilter("");
     setStatusFilter("all");
     setKindFilter("all");
+    setPriceTypeFilter("all");
     setStartDateFilter("");
     setEndDateFilter("");
     setPage(1);
@@ -357,6 +366,7 @@ export default function InvoicesPage() {
     customerFilter ||
     statusFilter !== "all" ||
     kindFilter !== "all" ||
+    priceTypeFilter !== "all" ||
     startDateFilter ||
     endDateFilter;
 
@@ -404,6 +414,33 @@ export default function InvoicesPage() {
                 "px-3 py-1.5 text-sm font-medium rounded-full border transition-colors",
                 kindFilter === value
                   ? "bg-indigo-600 border-indigo-600 text-white"
+                  : "border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+              )}
+            >
+              {label}
+            </button>
+          ))}
+          <span className="mx-1 w-px self-stretch bg-gray-200 dark:bg-gray-700" aria-hidden />
+          {(
+            [
+              ["all", "Retail + Wholesale"],
+              ["retail", "Retail"],
+              ["wholesale", "Wholesale"],
+            ] as ["all" | PriceType, string][]
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              data-price-filter={value}
+              onClick={() => {
+                setPriceTypeFilter(value);
+                setPage(1);
+              }}
+              className={cn(
+                "px-3 py-1.5 text-sm font-medium rounded-full border transition-colors",
+                priceTypeFilter === value
+                  ? value === "wholesale"
+                    ? "bg-amber-500 border-amber-500 text-white"
+                    : "bg-indigo-600 border-indigo-600 text-white"
                   : "border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
               )}
             >
@@ -578,6 +615,11 @@ export default function InvoicesPage() {
                     >
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-indigo-600 dark:text-indigo-400">
                         {inv.invoice_number}
+                        {inv.price_type === "wholesale" && (
+                          <span data-wholesale className="ml-2 align-middle px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                            Wholesale
+                          </span>
+                        )}
                         {returnedBy[inv.id] > 0 && (
                           <span className="block text-xs font-normal text-rose-700 dark:text-rose-400" title="Sales returns (credit notes) against this invoice">
                             Returned {formatCurrency(returnedBy[inv.id])}

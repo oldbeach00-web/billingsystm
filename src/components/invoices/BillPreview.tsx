@@ -21,6 +21,8 @@ interface BillPreviewProps {
   supplyType: SupplyType;
   /** prices include GST (all new bills) */
   pricesIncludeGst?: boolean;
+  /** Retail or Wholesale bill */
+  priceType?: "retail" | "wholesale";
   grandTotal: number;
   paidAmount: number;
   balanceAmount: number;
@@ -40,6 +42,7 @@ export function BillPreview({
   gstAmount,
   supplyType,
   pricesIncludeGst = false,
+  priceType = "retail",
   grandTotal,
   paidAmount,
   balanceAmount,
@@ -139,7 +142,12 @@ export function BillPreview({
                     {statusLabel}
                   </span>
                 </div>
-                <p className="text-gray-500 text-sm mt-1">#{invoiceNumber}</p>
+                <p className="text-gray-500 text-sm mt-1">
+                  #{invoiceNumber} ·{" "}
+                  <span className="font-semibold uppercase" data-bill-type>
+                    {priceType === "wholesale" ? "Wholesale" : "Retail"} bill
+                  </span>
+                </p>
               </div>
               <div className="text-right text-sm">
                 <p className="text-gray-500 label">Issue Date</p>

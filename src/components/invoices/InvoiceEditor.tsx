@@ -8,6 +8,7 @@
  * recalculate everything, move stock only by the difference and keep all
  * payments (a refund is recorded if the new total is below what was paid).
  */
+import { asPriceType, PRICE_TYPE_LABEL, productPrice, type PriceType } from "@/lib/priceType";
 import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -53,6 +54,7 @@ interface ProductLite {
   hsn_sac: string | null;
   unit_of_measure: string | null;
   unit_price: number;
+  wholesale_price?: number | null;
   cost_price: number | null;
   stock_quantity: number;
   gst_applicable: boolean | null;
@@ -94,6 +96,8 @@ interface Doc {
   stockUpdated: boolean;
   /** customer bill whose prices include GST (purchase invoices: GST on top) */
   inclusive?: boolean;
+  /** customer bill: Retail or Wholesale (decides the price of added products) */
+  priceType?: PriceType;
 }
 
 interface HistoryRow {
@@ -128,7 +132,7 @@ async function loadDoc(kind: Kind, id: string) {
     const [{ data: inv, error: e1 }, { data: items, error: e2 }] = await Promise.all([
       db
         .from("invoices")
-        .select("invoice_number, status, issue_date, due_date, notes, supply_type, total_amount, tax_amount, amount_paid, overall_discount_type, overall_discount_value, subtotal, discount_amount, prices_include_gst, customer:customers(name)")
+        .select("invoice_number, status, issue_date, due_date, notes, supply_type, total_amount, tax_amount, amount_paid, overall_discount_type, overall_discount_value, subtotal, discount_amount, prices_include_gst, price_type, customer:customers(name)")
         .eq("id", id)
         .single(),
       db
@@ -143,7 +147,7 @@ async function loadDoc(kind: Kind, id: string) {
       invoice_number: string; status: string; issue_date: string; due_date: string; notes: string | null;
       supply_type: string | null; total_amount: number; tax_amount: number; amount_paid: number;
       overall_discount_type: string | null; overall_discount_value: number | null; subtotal: number;
-      discount_amount: number; prices_include_gst: boolean | null; customer: { name: string } | null;
+      discount_amount: number; prices_include_gst: boolean | null; price_type: string | null; customer: { name: string } | null;
     };
     const overallType: DiscountType = i.overall_discount_type === "amount" ? "amount" : "percent";
     const doc: Doc & { status: string } = {
@@ -168,6 +172,7 @@ async function loadDoc(kind: Kind, id: string) {
       stockUpdated: true,
       // bills from 2026-12-19 on: the price includes GST
       inclusive: Boolean(i.prices_include_gst),
+      priceType: asPriceType(i.price_type),
     };
     const lines: EditLine[] = (items as unknown as {
       id: string; product_id: string | null; hsn_sac: string | null; description: string; quantity: number;
@@ -361,6 +366,12 @@ function EditorForm({
     );
 
   const addProduct = (p: ProductLite) => {
+    const salePrice = kind === "sales" ? productPrice(p, doc.priceType ?? "retail") : null;
+    if (kind === "sales" && salePrice === null) {
+      setError(`"${p.name}" has no wholesale price yet. Add it under Products → Edit first.`);
+      setSearch("");
+      return;
+    }
     setLines((ls) => [
       ...ls,
       {
@@ -371,7 +382,7 @@ function EditorForm({
         hsn_sac: p.hsn_sac ?? "",
         unit: p.unit_of_measure ?? "",
         quantity: "1",
-        price: kind === "sales" ? String(Number(p.unit_price)) : p.cost_price ? String(Number(p.cost_price)) : "",
+        price: kind === "sales" ? String(Number(salePrice)) : p.cost_price ? String(Number(p.cost_price)) : "",
         discount_type: "percent",
         discount: "0",
         tax_rate: productGstRate(p),
@@ -509,7 +520,20 @@ function EditorForm({
     <div className="space-y-6" data-invoice-editor>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Edit {label}</h2>
+          <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
+            Edit {label}
+            {kind === "sales" && (
+              <span
+                data-bill-type
+                className={cn(
+                  "ml-3 align-middle px-2 py-0.5 rounded-full text-xs font-bold uppercase",
+                  doc.priceType === "wholesale" ? "bg-amber-100 text-amber-800" : "bg-indigo-50 text-indigo-700"
+                )}
+              >
+                {PRICE_TYPE_LABEL[doc.priceType ?? "retail"]}
+              </span>
+            )}
+          </h2>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
             {doc.party} · {formatDate(doc.date)} · saved total {formatCurrency(doc.total)}, paid {formatCurrency(doc.paid)}
           </p>

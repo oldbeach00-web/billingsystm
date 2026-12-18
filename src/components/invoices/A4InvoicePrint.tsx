@@ -476,6 +476,15 @@ export function A4InvoicePrint({
                         <h2 className="text-2xl font-bold text-gray-900 tracking-wider">
                           {isDraft ? "DRAFT" : hasGst ? "TAX INVOICE" : "INVOICE"}
                         </h2>
+                        <p
+                          data-bill-type
+                          className={cn(
+                            "text-xs font-bold uppercase tracking-wider",
+                            invoice.price_type === "wholesale" ? "text-amber-700" : "text-gray-500"
+                          )}
+                        >
+                          {invoice.price_type === "wholesale" ? "Wholesale" : "Retail"} bill
+                        </p>
 
                         {isDraft && (
                           <p className="text-[10px] font-bold text-red-600 uppercase">

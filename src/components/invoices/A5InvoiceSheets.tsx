@@ -121,6 +121,9 @@ export function A5InvoiceSheets({
 
               <div>
                 <div className="a5-title">{isDraft ? "DRAFT" : hasGst ? "TAX INVOICE" : "INVOICE"}</div>
+                <div className="a5-muted" style={{ textAlign: "right", fontWeight: 700, textTransform: "uppercase" }} data-bill-type>
+                  {invoice.price_type === "wholesale" ? "Wholesale" : "Retail"} bill
+                </div>
                 <table className="a5-meta">
                   <tbody>
                     <tr>

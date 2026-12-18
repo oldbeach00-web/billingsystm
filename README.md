@@ -88,6 +88,9 @@ NEXT_PUBLIC_APP_TIMEZONE=Asia/Kolkata
    Then `20261220000000_gst_inclusive_prices.sql`: new customer bills treat
    the selling price as including GST (MRP style); bills saved earlier keep
    GST on top and their amounts never change.
+   Then `20261221000000_wholesale_prices.sql`: a Wholesale Price on every
+   product (the Selling Price is now called Retail Price) and Retail /
+   Wholesale bills.
 7. In Settings, enter your shop name and address.
 8. Authentication → Providers → Email: turn **off** "Allow new users to sign up".
 
