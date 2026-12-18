@@ -28,6 +28,7 @@ import {
   type DiscountType,
   isValidGstRate,
   lineNet,
+  APP_TIME_ZONE,
   localDateString,
   priceLines,
   NEW_INVOICES_INCLUDE_GST,
@@ -424,8 +425,12 @@ export default function NewInvoicePage() {
               ? round2(clampNumber(Number(saved.globalDiscount ?? 0), 0))
               : clampNumber(Number(saved.globalDiscount ?? 0), 0, 100)
           );
-          setIssueDate(saved.issueDate);
-          setDueDate(saved.dueDate);
+          // An unfinished bill restored on a later day is billed today, so the
+          // bill and any cash/UPI taken are booked on the day they happen.
+          const today = localDateString(new Date(), APP_TIME_ZONE);
+          const restoredIssue = saved.issueDate && saved.issueDate >= today ? saved.issueDate : today;
+          setIssueDate(restoredIssue);
+          setDueDate(saved.dueDate && saved.dueDate >= restoredIssue ? saved.dueDate : restoredIssue);
           setNotes(saved.notes ?? "");
           setCashInput(saved.cashInput ?? saved.paidAmountInput ?? "0");
           setUpiInput(saved.upiInput ?? "0");
@@ -1981,6 +1986,7 @@ export default function NewInvoicePage() {
                   <input
                     type="date"
                     value={issueDate}
+                    max={localDateString(new Date(), APP_TIME_ZONE)}
                     onChange={(e) =>
                       setIssueDate(
                         e.target.value
