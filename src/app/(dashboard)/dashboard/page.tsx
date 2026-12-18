@@ -62,6 +62,7 @@ export default async function DashboardPage() {
   let totalCustomers: number | null = 0;
   let products: Product[] | null = null;
   let recentInvoices: RecentInvoice[] | null = null;
+  let salesReturns: { total_amount: number; return_date: string }[] = [];
   let fetchError: string | null = null;
 
   // Server-side client that carries the signed-in session (RLS needs it).
@@ -88,7 +89,7 @@ export default async function DashboardPage() {
         );
       }
 
-      const [invoiceRes, customerRes, productRes, recentRes] = await Promise.all([
+      const [invoiceRes, customerRes, productRes, recentRes, returnRes] = await Promise.all([
         fetchAllRows<Invoice>(() =>
           supabase
             .from("invoices")
@@ -118,16 +119,21 @@ export default async function DashboardPage() {
           )
           .order("created_at", { ascending: false })
           .limit(5),
+        // Goods brought back: sales are shown after returns, as on the Daily report
+        fetchAllRows<{ total_amount: number; return_date: string }>(() =>
+          supabase.from("sales_returns").select("total_amount, return_date").order("id")
+        ),
       ]);
 
       const firstError =
-        invoiceRes.error ?? customerRes.error ?? productRes.error ?? recentRes.error;
+        invoiceRes.error ?? customerRes.error ?? productRes.error ?? recentRes.error ?? returnRes.error;
       if (firstError) throw new Error(firstError.message);
 
       invoices = invoiceRes.data;
       totalCustomers = customerRes.count;
       products = productRes.data;
       recentInvoices = (recentRes.data as unknown as RecentInvoice[]) || [];
+      salesReturns = returnRes.data || [];
     } catch (err: unknown) {
       fetchError =
         err instanceof Error
@@ -153,6 +159,12 @@ export default async function DashboardPage() {
     }
 
     pendingBalance += Number(inv.amount_due);
+  });
+
+  // Returns reduce sales on the day the goods came back
+  salesReturns.forEach((r) => {
+    totalSales -= Number(r.total_amount);
+    if (r.return_date === today) todaysSales -= Number(r.total_amount);
   });
 
   const totalProducts = products?.length || 0;

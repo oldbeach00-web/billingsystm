@@ -37,7 +37,7 @@ export default function ReportsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   // Sales returns (credit notes): per invoice, total returned and part that settled the bill
-  const [salesReturns, setSalesReturns] = useState<{ invoice_id: string; total_amount: number; applied_to_due: number }[]>([]);
+  const [salesReturns, setSalesReturns] = useState<{ invoice_id: string; return_date: string; total_amount: number; applied_to_due: number }[]>([]);
 
   // Date Filters
   const [startDate, setStartDate] = useState("");
@@ -94,8 +94,8 @@ export default function ReportsPage() {
       setCustomers(custs || []);
 
       // Returns are optional (the table exists once the returns migration is run)
-      const { data: rets } = await fetchAllRows<{ id: string; invoice_id: string; total_amount: number; applied_to_due: number }>(() =>
-        db.from("sales_returns").select("id, invoice_id, total_amount, applied_to_due").order("id")
+      const { data: rets } = await fetchAllRows<{ id: string; invoice_id: string; return_date: string; total_amount: number; applied_to_due: number }>(() =>
+        db.from("sales_returns").select("id, invoice_id, return_date, total_amount, applied_to_due").order("id")
       );
       setSalesReturns((rets ?? []).map((r) => ({ ...r, total_amount: Number(r.total_amount), applied_to_due: Number(r.applied_to_due) })));
     } catch (err) {
@@ -149,22 +149,20 @@ export default function ReportsPage() {
 
   const startOfYearStr = localDateString(new Date(now.getFullYear(), 0, 1));
 
-  // Calculated Sales Aggregates
-  const dailySales = invoices
-    .filter((inv) => inv.issue_date === todayStr)
-    .reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0);
+  // Calculated Sales Aggregates: billed in the period, less goods brought back in the period
+  // (the same net figure as the Daily report)
+  const netSalesSince = (fromDate: string, exactDay = false) =>
+    invoices
+      .filter((inv) => (exactDay ? inv.issue_date === fromDate : inv.issue_date >= fromDate))
+      .reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0) -
+    salesReturns
+      .filter((r) => (exactDay ? r.return_date === fromDate : r.return_date >= fromDate))
+      .reduce((sum, r) => sum + r.total_amount, 0);
 
-  const weeklySales = invoices
-    .filter((inv) => inv.issue_date >= sevenDaysAgoStr)
-    .reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0);
-
-  const monthlySales = invoices
-    .filter((inv) => inv.issue_date >= startOfMonthStr)
-    .reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0);
-
-  const yearlySales = invoices
-    .filter((inv) => inv.issue_date >= startOfYearStr)
-    .reduce((sum, inv) => sum + Number(inv.total_amount || 0), 0);
+  const dailySales = netSalesSince(todayStr, true);
+  const weeklySales = netSalesSince(sevenDaysAgoStr);
+  const monthlySales = netSalesSince(startOfMonthStr);
+  const yearlySales = netSalesSince(startOfYearStr);
 
   // Filtered Totals
   const totalSales = filteredInvoices.reduce(

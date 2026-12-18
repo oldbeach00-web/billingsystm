@@ -47,8 +47,36 @@ interface PaymentTax {
   invoice: { total_amount: number; tax_amount: number } | null;
 }
 
+/** A return's value and GST, by return date */
+interface ReturnTax {
+  id: string;
+  return_number: string;
+  return_date: string;
+  taxable_amount: number;
+  tax_amount: number;
+  total_amount: number;
+}
+interface SalesReturnTax extends ReturnTax { invoice_id: string }
+interface PurchaseReturnTax extends ReturnTax { bill_id: string }
+
+/** Money given back: to a customer (after a return, an edit or a price correction) or by a supplier */
+interface CustomerRefundTax {
+  id: string;
+  invoice_id: string;
+  note: string | null;
+  invoice: { total_amount: number; tax_amount: number } | null;
+}
+interface SupplierRefundTax {
+  id: string;
+  supplier_bill_id: string | null;
+  note: string | null;
+  bill: { amount: number; tax_amount: number | null } | null;
+}
+
+const share = (tax: number, total: number) => (total > 0 && tax > 0 ? tax / total : 0);
+
 const loadPage = async () => {
-  const [ledger, entries, invoices, bills, salaries, payments, supplierPayments] = await Promise.all([
+  const [ledger, entries, invoices, bills, salaries, payments, supplierPayments, salesReturns, purchaseReturns, customerRefunds, supplierRefunds] = await Promise.all([
     loadAll<LedgerRow>("money_ledger", "entry_date"),
     loadAll<FinanceEntry>("finance_entries", "entry_date"),
     loadAll<BilledInvoice>("invoices", "issue_date", true, (q) =>
@@ -64,6 +92,18 @@ const loadPage = async () => {
     loadAll<SupplierPaymentTax>("supplier_payments", "id", true, (q) =>
       q.select("id, bill:supplier_bills!supplier_bill_id(amount, tax_amount)")
     ),
+    loadAll<SalesReturnTax>("sales_returns", "return_date", true, (q) =>
+      q.select("id, invoice_id, return_number, return_date, taxable_amount, tax_amount, total_amount")
+    ),
+    loadAll<PurchaseReturnTax>("purchase_returns", "return_date", true, (q) =>
+      q.select("id, bill_id, return_number, return_date, taxable_amount, tax_amount, total_amount")
+    ),
+    loadAll<CustomerRefundTax>("customer_refunds", "id", true, (q) =>
+      q.select("id, invoice_id, note, invoice:invoices(total_amount, tax_amount)")
+    ),
+    loadAll<SupplierRefundTax>("supplier_refunds", "id", true, (q) =>
+      q.select("id, supplier_bill_id, note, bill:supplier_bills!supplier_bill_id(amount, tax_amount)")
+    ),
   ]);
   const gstShare = new Map<string, number>();
   for (const p of payments) {
@@ -77,7 +117,25 @@ const loadPage = async () => {
     const tax = Number(p.bill?.tax_amount || 0);
     if (total > 0 && tax > 0) supplierGstShare.set(p.id, tax / total);
   }
-  return { ledger, entries, invoices, bills, salaries, gstShare, supplierGstShare };
+  // Money given back carries GST back with it. A refund for a return takes the return's GST
+  // share; a refund after an edit or a price correction takes the bill's.
+  const salesReturnBy = new Map(salesReturns.map((r) => [`${r.invoice_id}|${r.return_number}`, r]));
+  for (const r of customerRefunds) {
+    const ret = r.note?.startsWith("Sales return ") ? salesReturnBy.get(`${r.invoice_id}|${r.note.slice(13).trim()}`) : undefined;
+    const s = ret
+      ? share(Number(ret.tax_amount), Number(ret.total_amount))
+      : share(Number(r.invoice?.tax_amount || 0), Number(r.invoice?.total_amount || 0));
+    if (s > 0) gstShare.set(r.id, s);
+  }
+  const purchaseReturnBy = new Map(purchaseReturns.map((r) => [`${r.bill_id}|${r.return_number}`, r]));
+  for (const r of supplierRefunds) {
+    const ret = r.note?.startsWith("Purchase return ") ? purchaseReturnBy.get(`${r.supplier_bill_id}|${r.note.slice(16).trim()}`) : undefined;
+    const s = ret
+      ? share(Number(ret.tax_amount), Number(ret.total_amount))
+      : share(Number(r.bill?.tax_amount || 0), Number(r.bill?.amount || 0));
+    if (s > 0) supplierGstShare.set(r.id, s);
+  }
+  return { ledger, entries, invoices, bills, salaries, gstShare, supplierGstShare, salesReturns, purchaseReturns };
 };
 
 function Row({
@@ -119,6 +177,8 @@ export default function ProfitLossPage() {
     salaries: [] as SalaryPayment[],
     gstShare: new Map<string, number>(),
     supplierGstShare: new Map<string, number>(),
+    salesReturns: [] as SalesReturnTax[],
+    purchaseReturns: [] as PurchaseReturnTax[],
   });
 
   const [from, setFrom] = useState(() => {
@@ -138,13 +198,24 @@ export default function ProfitLossPage() {
     const billed = data.invoices.filter((i) => inRange(i.issue_date, from, to));
     // Sales are counted without GST; the GST is shown on its own line
     const gst = round2(billed.reduce((s, i) => s + Number(i.tax_amount || 0), 0));
-    const sales = round2(
+    const grossSales = round2(
       billed.reduce((s, i) => s + Number(i.total_amount) - Number(i.tax_amount || 0), 0)
     );
+    // Goods customers brought back in the period, by return date: less sales, less GST
+    const salesRet = data.salesReturns.filter((r) => inRange(r.return_date, from, to));
+    const salesReturns = round2(salesRet.reduce((s, r) => s + Number(r.total_amount) - Number(r.tax_amount), 0));
+    const gstNet = round2(gst - salesRet.reduce((s, r) => s + Number(r.tax_amount), 0));
+    const sales = round2(grossSales - salesReturns);
     // Purchases are counted without input GST (claimed back from the government)
     const periodBills = data.bills.filter((b) => inRange(b.bill_date, from, to));
-    const inputGst = round2(periodBills.reduce((s, b) => s + Number(b.tax_amount || 0), 0));
-    const purchases = round2(periodBills.reduce((s, b) => s + b.amount - Number(b.tax_amount || 0), 0));
+    const grossPurchases = round2(periodBills.reduce((s, b) => s + b.amount - Number(b.tax_amount || 0), 0));
+    // Goods sent back to suppliers in the period, by return date: less purchases, less input GST
+    const purchRet = data.purchaseReturns.filter((r) => inRange(r.return_date, from, to));
+    const purchaseReturns = round2(purchRet.reduce((s, r) => s + Number(r.total_amount) - Number(r.tax_amount), 0));
+    const inputGst = round2(
+      periodBills.reduce((s, b) => s + Number(b.tax_amount || 0), 0) - purchRet.reduce((s, r) => s + Number(r.tax_amount), 0)
+    );
+    const purchases = round2(grossPurchases - purchaseReturns);
     // Salaries by the month they are for (not the day they were paid)
     const salaries = round2(
       data.salaries
@@ -153,8 +224,12 @@ export default function ProfitLossPage() {
     );
     const all = computeProfitAndLoss(data.ledger, data.entries, from, to, "all");
     return {
+      grossSales,
+      salesReturns,
       sales,
-      gst,
+      gst: gstNet,
+      grossPurchases,
+      purchaseReturns,
       inputGst,
       otherIncome: all.otherIncome,
       purchases,
@@ -212,7 +287,7 @@ export default function ProfitLossPage() {
               <div className="text-gray-700 dark:text-gray-300">
                 <p className="text-xs font-semibold uppercase text-gray-500 mt-2">Income</p>
                 <Row label="Received from customers" amount={pl.salesReceived} />
-                {pl.refunds > 0 && <Row label="Less: refunds on cancelled invoices" amount={pl.refunds} negative indent />}
+                {pl.refunds > 0 && <Row label="Less: money given back to customers" amount={pl.refunds} negative indent />}
                 <Row label="Sales collected (net)" amount={pl.salesCollected} />
                 {pl.gstCollected !== 0 && (
                   <Row
@@ -280,9 +355,25 @@ export default function ProfitLossPage() {
                   yet collected or paid. Other income and expenses are by entry date.
                 </p>
                 <div className="text-gray-700 dark:text-gray-300">
-                  <Row label="Sales billed (excluding GST)" amount={accrual.sales} />
+                  {accrual.salesReturns > 0 ? (
+                    <>
+                      <Row label="Sales billed (excluding GST)" amount={accrual.grossSales} />
+                      <Row label="Less: goods returned by customers" amount={accrual.salesReturns} negative indent />
+                      <Row label="Net sales (excluding GST)" amount={accrual.sales} />
+                    </>
+                  ) : (
+                    <Row label="Sales billed (excluding GST)" amount={accrual.sales} />
+                  )}
                   <Row label="Other income" amount={accrual.otherIncome} />
-                  <Row label="Purchases billed by suppliers (excluding GST)" amount={accrual.purchases} negative />
+                  {accrual.purchaseReturns > 0 ? (
+                    <>
+                      <Row label="Purchases billed by suppliers (excluding GST)" amount={accrual.grossPurchases} negative />
+                      <Row label="Less: goods sent back to suppliers" amount={accrual.purchaseReturns} indent />
+                      <Row label="Net purchases (excluding GST)" amount={accrual.purchases} negative />
+                    </>
+                  ) : (
+                    <Row label="Purchases billed by suppliers (excluding GST)" amount={accrual.purchases} negative />
+                  )}
                   <Row label="Staff salaries" amount={accrual.salaries} negative />
                   <Row label="Other expenses" amount={accrual.expenses} negative />
                   <Row
@@ -291,15 +382,15 @@ export default function ProfitLossPage() {
                     negative={accrual.net < 0}
                     strong
                   />
-                  {accrual.inputGst > 0 && (
+                  {accrual.inputGst !== 0 && (
                     <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                      GST on purchase invoices in this period: {formatCurrency(accrual.inputGst)}. It can be
+                      GST on purchase invoices in this period, after returns: {formatCurrency(accrual.inputGst)}. It can be
                       claimed back as input tax credit, so it is not counted as a cost.
                     </p>
                   )}
-                  {accrual.gst > 0 && (
+                  {accrual.gst !== 0 && (
                     <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                      GST billed in this period: {formatCurrency(accrual.gst)}. It is owed to the
+                      GST billed in this period, after returns: {formatCurrency(accrual.gst)}. It is owed to the
                       government, so it is not counted as income.
                     </p>
                   )}
