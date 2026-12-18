@@ -42,6 +42,7 @@ import {
   WALK_IN_NAME,
   isWalkInCustomer,
 } from "@/lib/walkIn";
+import { isDuplicateError, isRetailCustomer, isWholesaleCustomer } from "@/lib/customerKind";
 import {
   sameRetailerName,
   ambiguousSavedRetailer,
@@ -619,19 +620,19 @@ export default function NewInvoicePage() {
     : customers
         .filter(
           (c) =>
-            !isWalkInCustomer(c) &&
+            isRetailCustomer(c) &&
             ((typedName !== "" && c.name.toLowerCase().includes(typedName)) ||
               (typedPhone.length >= 3 && normalizePhone(c.phone).includes(typedPhone)))
         )
         .slice(0, 50);
 
-  // Wholesale bills: saved customers only, searched by name or phone
+  // Wholesale bills: saved Wholesale customers only, searched by name or phone
   const wholesaleSearch = customer.name.trim().toLowerCase();
   const wholesaleSearchDigits = normalizePhone(customer.name);
   const wholesaleChoices = customers
     .filter(
       (c) =>
-        !isWalkInCustomer(c) &&
+        isWholesaleCustomer(c) &&
         (wholesaleSearch === "" ||
           c.name.toLowerCase().includes(wholesaleSearch) ||
           (wholesaleSearchDigits.length >= 3 && normalizePhone(c.phone).includes(wholesaleSearchDigits)) ||
@@ -727,6 +728,21 @@ export default function NewInvoicePage() {
         l.product ? computeLine({ ...l, unit_price: productPrice(l.product, type) ?? l.unit_price }) : l
       )
     );
+    // Retail and Wholesale customers are kept apart: a customer picked for
+    // the other kind of bill is let go (a typed retailer name stays)
+    if (customer.id) {
+      const picked = customers.find((c) => c.id === customer.id);
+      const fits = type === "wholesale" ? isWholesaleCustomer(picked) : isRetailCustomer(picked);
+      if (!fits) {
+        setCustomer((prev) => ({
+          id: null,
+          name: type === "retail" ? prev.name : "",
+          phone: type === "retail" ? prev.phone : "",
+          billing_address: "",
+        }));
+      }
+    }
+    setCustomerErrors({});
     setPriceType(type);
     setError(null);
   };
@@ -800,7 +816,7 @@ export default function NewInvoicePage() {
     // A wholesale bill needs a customer already saved under Customers
     const savedWholesaleCustomer =
       isWholesale && customer.id
-        ? customers.some((c) => c.id === customer.id && !isWalkInCustomer(c))
+        ? customers.some((c) => c.id === customer.id && isWholesaleCustomer(c))
         : false;
 
     // ── Retailer details: name required, phone optional (10 digits) ──
@@ -808,12 +824,16 @@ export default function NewInvoicePage() {
       ? savedWholesaleCustomer
         ? null
         : customer.id
-          ? "This customer is no longer in Customers. Pick a saved customer for this wholesale bill."
+          ? customers.some((c) => c.id === customer.id && isRetailCustomer(c))
+            ? `"${customer.name.trim()}" is a Retail customer. Pick a saved Wholesale customer for this wholesale bill.`
+            : "This customer is no longer in Customers. Pick a saved customer for this wholesale bill."
           : !customer.name.trim()
             ? "Pick a saved customer for this wholesale bill."
-            : customers.some((c) => !isWalkInCustomer(c) && sameRetailerName(c.name, customer.name))
+            : customers.some((c) => isWholesaleCustomer(c) && sameRetailerName(c.name, customer.name))
               ? `Pick "${customer.name.trim()}" from the list to make this wholesale bill.`
-              : `"${customer.name.trim()}" isn't in Customers. Wholesale bills are only for saved customers: add them in Customers first, then pick them here.`
+              : customers.some((c) => isRetailCustomer(c) && sameRetailerName(c.name, customer.name))
+                ? `"${customer.name.trim()}" is a Retail customer. Wholesale bills are only for Wholesale customers: add them in Customers first, then pick them here.`
+                : `"${customer.name.trim()}" isn't in Customers. Wholesale bills are only for saved customers: add them in Customers first, then pick them here.`
       : retailerNameError(customer.name) ??
       // Walk-in sales were removed: every bill needs a real customer
       (!customer.id && isWalkInCustomer(customer)
@@ -821,7 +841,7 @@ export default function NewInvoicePage() {
         : null) ??
       (!customer.id &&
       ambiguousSavedRetailer(
-        customers.filter((c) => !isWalkInCustomer(c)),
+        customers.filter(isRetailCustomer),
         customer.name,
         customer.phone
       )
@@ -953,7 +973,7 @@ export default function NewInvoicePage() {
       // instead of adding the same shop twice
       if (!customerId && !isWholesale) {
         const existing = matchSavedRetailer(
-          customers.filter((c) => !isWalkInCustomer(c)),
+          customers.filter(isRetailCustomer),
           retailerName,
           retailerPhone
         );
@@ -1010,15 +1030,39 @@ export default function NewInvoicePage() {
               // State isn't asked on the bill; set it under Customers (GST split)
               state: null,
               country: "India",
+              // Saved under Customers → Retail Customers
+              customer_kind: "retail",
             },
           ])
           .select()
           .single();
 
-        const newCust =
+        let newCust =
           rawNewCust as CustomerInsertData | null;
 
-        if (custErr) {
+        if (custErr && isDuplicateError(custErr as { code?: string; message?: string })) {
+          // The same retailer was saved a moment ago (another tab or a
+          // double click): use that record instead of a second one
+          const { data: again } = await db
+            .from("customers")
+            .select("*")
+            .eq("is_active", true)
+            .eq("customer_kind", "retail");
+          const same = matchSavedRetailer(
+            ((again ?? []) as Customer[]).filter(isRetailCustomer),
+            retailerName,
+            retailerPhone
+          );
+          if (same) {
+            newCust = same as unknown as CustomerInsertData;
+            const fresh = same;
+            setCustomers((list) =>
+              list.some((c) => c.id === fresh.id) ? list : [...list, fresh]
+            );
+          }
+        }
+
+        if (custErr && !newCust?.id) {
           throw new Error(
             "Error creating customer: " +
               custErr.message
@@ -1037,6 +1081,10 @@ export default function NewInvoicePage() {
         // create a duplicate customer record
         const createdId = newCust.id;
         setCustomer((c) => ({ ...c, id: createdId }));
+        const createdRow = newCust as unknown as Customer;
+        setCustomers((list) =>
+          list.some((c) => c.id === createdId) ? list : [...list, createdRow]
+        );
       }
 
       if (!customerId) {
@@ -1524,7 +1572,7 @@ export default function NewInvoicePage() {
                     {showCustomerDropdown && !customer.id && filteredCustomers.length > 0 && (
                       <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-20 max-h-60 overflow-y-auto">
                         <p className="px-4 pt-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-gray-400">
-                          Saved retailers
+                          Saved Retail Customers
                         </p>
                         {filteredCustomers.map((c) => (
                           <button
@@ -1543,7 +1591,7 @@ export default function NewInvoicePage() {
                           </button>
                         ))}
                         <p className="border-t border-gray-200 dark:border-gray-700 px-4 py-2 text-xs text-gray-500 dark:text-gray-400">
-                          Not in the list? Keep typing: a new retailer is added when you save.
+                          Not in the list? Keep typing: a new retailer is saved to Retail Customers when you save.
                         </p>
                       </div>
                     )}

@@ -119,9 +119,13 @@ export interface Customer {
   outstanding_balance: number;
   is_active: boolean;
   notes: string | null;
+  /** retail = saved from a Retail bill; wholesale = added on the Customers page */
+  customer_kind?: CustomerKind;
   created_at: string;
   updated_at: string;
 }
+
+export type CustomerKind = "retail" | "wholesale";
 
 export interface Invoice {
   id: string;
@@ -357,6 +361,7 @@ export type Database = {
           outstanding_balance?: number;
           is_active?: boolean;
           notes?: string | null;
+          customer_kind?: CustomerKind;
           created_at?: string;
           updated_at?: string;
         };
@@ -365,6 +370,7 @@ export type Database = {
           name?: string;
           email?: string;
           full_name?: string;
+          customer_kind?: CustomerKind;
           phone?: string | null;
           gstin?: string | null;
           billing_address?: string | null;

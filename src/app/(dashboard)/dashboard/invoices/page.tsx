@@ -23,9 +23,8 @@ import Link from "next/link";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { A4InvoicePrint } from "@/components/invoices/A4InvoicePrint";
 import { DatabaseStatusBanner } from "@/components/layout/DatabaseStatusBanner";
-import { WALK_IN_NAME, findWalkInCustomerIds } from "@/lib/walkIn";
+import { WALK_IN_NAME } from "@/lib/walkIn";
 
-type CustomerKindFilter = "all" | "walk_in" | "named";
 
 type InvoiceWithDetails = Invoice & {
   customer?: Customer;
@@ -61,7 +60,6 @@ export default function InvoicesPage() {
   const [customerFilter, setCustomerFilter] = useState("");
   const [debouncedCustomerFilter, setDebouncedCustomerFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [kindFilter, setKindFilter] = useState<CustomerKindFilter>("all");
   // Retail / Wholesale bills
   const [priceTypeFilter, setPriceTypeFilter] = useState<"all" | PriceType>("all");
   const [startDateFilter, setStartDateFilter] = useState("");
@@ -76,14 +74,6 @@ export default function InvoicesPage() {
 
     return () => clearTimeout(timer);
   }, [search, customerFilter]);
-
-  // The Customers page links here with ?customers=walk_in
-  useEffect(() => {
-    const kind = new URLSearchParams(window.location.search).get("customers");
-    if (kind === "walk_in" || kind === "named") {
-      setTimeout(() => setKindFilter(kind), 0);
-    }
-  }, []);
 
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [correcting, setCorrecting] = useState<{ id: string; label: string } | null>(null);
@@ -116,23 +106,6 @@ export default function InvoicesPage() {
 
       if (priceTypeFilter !== "all") {
         query = query.eq("price_type", priceTypeFilter);
-      }
-
-      if (kindFilter !== "all") {
-        const walkInIds = await findWalkInCustomerIds();
-        const idList = walkInIds.join(",");
-
-        if (kindFilter === "walk_in") {
-          // Bills with no customer at all also count as walk-in
-          query = walkInIds.length
-            ? query.or(`customer_id.is.null,customer_id.in.(${idList})`)
-            : query.is("customer_id", null);
-        } else {
-          query = query.not("customer_id", "is", null);
-          if (walkInIds.length) {
-            query = query.not("customer_id", "in", `(${idList})`);
-          }
-        }
       }
 
       if (startDateFilter) {
@@ -243,7 +216,6 @@ export default function InvoicesPage() {
     page,
     debouncedSearch,
     statusFilter,
-    kindFilter,
     priceTypeFilter,
     startDateFilter,
     endDateFilter,
@@ -354,7 +326,6 @@ export default function InvoicesPage() {
     setSearch("");
     setCustomerFilter("");
     setStatusFilter("all");
-    setKindFilter("all");
     setPriceTypeFilter("all");
     setStartDateFilter("");
     setEndDateFilter("");
@@ -365,7 +336,6 @@ export default function InvoicesPage() {
     search ||
     customerFilter ||
     statusFilter !== "all" ||
-    kindFilter !== "all" ||
     priceTypeFilter !== "all" ||
     startDateFilter ||
     endDateFilter;
@@ -397,30 +367,6 @@ export default function InvoicesPage() {
 
       <div className="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 space-y-3">
         <div className="flex flex-wrap gap-2">
-          {(
-            [
-              ["all", "All bills"],
-              ["walk_in", "Walk-in"],
-              ["named", "Named customers"],
-            ] as [CustomerKindFilter, string][]
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              onClick={() => {
-                setKindFilter(value);
-                setPage(1);
-              }}
-              className={cn(
-                "px-3 py-1.5 text-sm font-medium rounded-full border transition-colors",
-                kindFilter === value
-                  ? "bg-indigo-600 border-indigo-600 text-white"
-                  : "border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
-              )}
-            >
-              {label}
-            </button>
-          ))}
-          <span className="mx-1 w-px self-stretch bg-gray-200 dark:bg-gray-700" aria-hidden />
           {(
             [
               ["all", "Retail + Wholesale"],
