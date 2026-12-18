@@ -14,7 +14,6 @@ import {
   Eye,
   UserPlus,
   CheckCircle,
-  Store,
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
 import { productForCode } from "@/lib/barcode";
@@ -42,7 +41,6 @@ import {
 import { BillPreview } from "@/components/invoices/BillPreview";
 import {
   WALK_IN_NAME,
-  getOrCreateWalkInCustomerId,
   isWalkInCustomer,
 } from "@/lib/walkIn";
 
@@ -280,7 +278,8 @@ export default function NewInvoicePage() {
         } else {
           const c = draftInv.customer;
           if (!c || isWalkInCustomer(c)) {
-            setCustomer({ id: null, name: WALK_IN_NAME, phone: "", billing_address: "", is_walk_in: true });
+            // Walk-in bills are no longer made: choose the customer before confirming
+            setCustomer({ id: null, name: "", phone: "", billing_address: "" });
             setCustomerSearch("");
           } else {
             setCustomer({
@@ -377,6 +376,12 @@ export default function NewInvoicePage() {
               product: freshProduct ?? (l.product_id ? l.product : undefined),
             });
           });
+
+          // A draft saved as a walk-in sale starts with no customer chosen
+          if (saved.customer?.is_walk_in || isWalkInCustomer(saved.customer)) {
+            saved.customer = { id: null, name: "", phone: "", billing_address: "" };
+            saved.customerSearch = "";
+          }
 
           // Refresh the customer's state, which may have been set since
           const savedCustomer = saved.customer.id
@@ -541,7 +546,7 @@ export default function NewInvoicePage() {
   // per line; the server recomputes them identically in create_invoice().
   // GST: CGST + SGST within the shop's state, IGST when the customer's state
   // is set and differs. Mirrors create_invoice() on the server.
-  const supplyType = supplyTypeFor(shopState, customer.is_walk_in ? "" : customer.state);
+  const supplyType = supplyTypeFor(shopState, customer.state);
 
   // Lines that will be saved (blank rows are left out). A ₹ overall
   // discount is split across exactly these lines, as the server does.
@@ -615,19 +620,6 @@ export default function NewInvoicePage() {
     setShowNewCustomerForm(false);
   };
 
-  const selectWalkInCustomer = () => {
-    setCustomer({
-      id: null,
-      name: WALK_IN_NAME,
-      phone: "",
-      billing_address: "",
-      is_walk_in: true,
-    });
-
-    setCustomerSearch("");
-    setShowCustomerDropdown(false);
-    setShowNewCustomerForm(false);
-  };
 
   const clearCustomer = () => {
     setCustomer({
@@ -779,6 +771,12 @@ export default function NewInvoicePage() {
       return;
     }
 
+    // Walk-in sales were removed: every bill needs a real customer
+    if (!customer.id && isWalkInCustomer(customer)) {
+      setError(`Enter the customer's own name (not "${WALK_IN_NAME}").`);
+      return;
+    }
+
     const validLines = lines.filter(
       (l) => l.description.trim()
     );
@@ -880,12 +878,7 @@ export default function NewInvoicePage() {
 
       let customerId = customer.id;
 
-      if (
-        !customerId &&
-        (customer.is_walk_in || isWalkInCustomer(customer))
-      ) {
-        customerId = await getOrCreateWalkInCustomerId();
-      } else if (!customerId && customer.name.trim()) {
+      if (!customerId && customer.name.trim()) {
         const {
           data: rawNewCust,
           error: custErr,
@@ -1203,29 +1196,7 @@ export default function NewInvoicePage() {
                 </div>
               </div>
 
-              {customer.is_walk_in ? (
-                <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
-                  <div className="flex items-center gap-2">
-                    <Store className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    <div>
-                      <p className="text-sm font-medium text-gray-900 dark:text-white">
-                        {WALK_IN_NAME}
-                      </p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">
-                        Counter sale, no customer details needed
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={clearCustomer}
-                    className="text-gray-400 hover:text-red-500"
-                    title="Change customer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              ) : customer.id ||
+              {customer.id ||
               showNewCustomerForm ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
@@ -1366,13 +1337,6 @@ export default function NewInvoicePage() {
                     />
                   </div>
 
-                  <button
-                    onClick={selectWalkInCustomer}
-                    className="flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/40 whitespace-nowrap"
-                  >
-                    <Store className="w-4 h-4" />
-                    Walk-in Customer
-                  </button>
                   </div>
 
                   {showCustomerDropdown && (
