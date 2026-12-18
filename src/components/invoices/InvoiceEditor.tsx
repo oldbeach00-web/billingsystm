@@ -21,6 +21,8 @@ import {
   priceLines,
   productGstRate,
   round2,
+  roundOffProblem,
+  roundToRupee,
   splitGst,
   toPaise,
   type DiscountType,
@@ -93,6 +95,8 @@ interface Doc {
   paid: number;
   overallType: DiscountType;
   overallValue: number;
+  /** purchase only: round off (±₹0.99) kept in the total */
+  roundOff?: number;
   /** purchase only: did this invoice add its items to stock? */
   stockUpdated: boolean;
   /** customer bill whose prices include GST (purchase invoices: GST on top) */
@@ -199,7 +203,7 @@ async function loadDoc(kind: Kind, id: string) {
 
   const [{ data: bill, error: e1 }, { data: items, error: e2 }] = await Promise.all([
     fdb("supplier_bills")
-      .select("bill_number, status, bill_date, due_date, notes, supply_type, amount, tax_amount, amount_paid, overall_discount_type, overall_discount_value, stock_updated, is_purchase_invoice, supplier:suppliers(name)")
+      .select("bill_number, status, bill_date, due_date, notes, supply_type, amount, tax_amount, amount_paid, overall_discount_type, overall_discount_value, round_off, stock_updated, is_purchase_invoice, supplier:suppliers(name)")
       .eq("id", id)
       .single(),
     fdb("purchase_invoice_items")
@@ -221,6 +225,7 @@ async function loadDoc(kind: Kind, id: string) {
     paid: Number(bill.amount_paid),
     overallType: bill.overall_discount_type === "amount" ? "amount" : "percent",
     overallValue: Number(bill.overall_discount_value || 0),
+    roundOff: Number(bill.round_off || 0),
     stockUpdated: Boolean(bill.stock_updated),
   };
   const lines: EditLine[] = (items as {
@@ -275,6 +280,7 @@ function EditorForm({
   const [lines, setLines] = useState<EditLine[]>(loaded.lines);
   const [overallType, setOverallType] = useState<DiscountType>(doc.overallType);
   const [overallInput, setOverallInput] = useState(String(doc.overallValue));
+  const [roundInput, setRoundInput] = useState(doc.roundOff ? String(doc.roundOff) : "");
   const [dueDate, setDueDate] = useState(doc.dueDate);
   const [notes, setNotes] = useState(doc.notes);
   const [billNumber, setBillNumber] = useState(doc.number);
@@ -311,7 +317,11 @@ function EditorForm({
   });
   const overallValue = num(overallInput);
   const priced = priceLines(lines.map(asInput), { type: overallType, value: overallValue }, supply, Boolean(doc.inclusive));
-  const total = round2(priced.reduce((s, a) => s + a.total_amount, 0));
+  const linesTotal = round2(priced.reduce((s, a) => s + a.total_amount, 0));
+  // purchase invoices: round off (±₹0.99) on top of the lines
+  const roundOff = kind === "purchase" ? num(roundInput) : 0;
+  const roundErr = kind === "purchase" ? roundOffProblem(roundOff) : null;
+  const total = round2(linesTotal + roundOff);
   const tax = round2(priced.reduce((s, a) => s + a.tax_amount, 0));
   const taxable = round2(priced.reduce((s, a) => s + a.taxable_amount, 0));
   const netBeforeOverall = round2(lines.reduce((s, l) => s + lineNet(asInput(l)), 0));
@@ -439,6 +449,7 @@ function EditorForm({
     if (overallType === "percent" && overallValue > 100) return "Overall discount must be 0–100%.";
     if (overallType === "amount" && toPaise(overallValue) > toPaise(netBeforeOverall))
       return `Overall discount cannot be more than ${formatCurrency(netBeforeOverall)}.`;
+    if (roundErr) return roundErr;
     if (!(total > 0)) return "The total must be more than ₹0.";
     if (kind === "sales" && !dueDate) return "Enter the due date.";
     if (kind === "purchase" && !billDate) return "Enter the invoice date.";
@@ -503,6 +514,7 @@ function EditorForm({
             p_overall_discount_value: round2(overallValue),
             p_refund: excess > 0 ? { mode: refundMode, account_id: refundAccount } : null,
             p_note: note.trim() || null,
+            p_round_off: round2(roundOff),
           });
     setSaving(false);
     if (err) {
@@ -802,6 +814,27 @@ function EditorForm({
               </div>
               <Row label={doc.inclusive ? "Taxable value (excl. GST)" : "Taxable value"} value={taxable} />
               {supply === "inter" ? <Row label="IGST" value={gst.igst} /> : (<><Row label="CGST" value={gst.cgst} /><Row label="SGST" value={gst.sgst} /></>)}
+              {kind === "purchase" && (
+                <>
+                  <div className="flex items-center justify-between gap-3 py-1" data-round-off>
+                    <span>Round off</span>
+                    <span className="flex items-center gap-2">
+                      <button type="button" onClick={() => setRoundInput(String(roundToRupee(linesTotal)))} className="text-xs text-indigo-600 hover:underline dark:text-indigo-400">
+                        To nearest ₹
+                      </button>
+                      <input
+                        value={roundInput}
+                        onChange={(e) => setRoundInput(e.target.value)}
+                        inputMode="decimal"
+                        placeholder="0.00"
+                        aria-label="Round off"
+                        className={cn(inputClass, "w-24 text-right", roundErr && "border-red-500")}
+                      />
+                    </span>
+                  </div>
+                  {roundErr && <p className="text-xs text-red-600">{roundErr}</p>}
+                </>
+              )}
               <Row label="Saved total" value={doc.total} muted />
               <Row label="New total" value={total} strong />
               <Row label="Paid" value={newPaid} />

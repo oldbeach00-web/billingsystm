@@ -143,7 +143,7 @@ export default function PurchaseInvoicesPage() {
                     <td className="px-4 py-3">{supplierName(b.supplier_id)}</td>
                     <td className="px-4 py-3 font-medium">{b.bill_number || "—"}</td>
                     <td className="px-4 py-3 text-right">{data.itemCount.get(b.id) ?? 0}</td>
-                    <td className="px-4 py-3 text-right">{formatCurrency(b.amount - Number(b.tax_amount || 0))}</td>
+                    <td className="px-4 py-3 text-right">{formatCurrency(round2(b.amount - Number(b.tax_amount || 0) - Number(b.round_off || 0)))}</td>
                     <td className="px-4 py-3 text-right">{formatCurrency(Number(b.tax_amount || 0))}</td>
                     <td className="px-4 py-3 text-right font-semibold">{formatCurrency(b.amount)}</td>
                     <td className="px-4 py-3 text-right">{b.status === "cancelled" ? "—" : formatCurrency(b.amount_due)}</td>

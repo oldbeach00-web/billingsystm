@@ -51,6 +51,16 @@ const emptyForm = (type: EntryType) => ({
   reference: "",
 });
 
+/**
+ * Extra money an expense takes out of the chosen account: the whole amount for
+ * a new expense or one moved to another account, only the increase otherwise.
+ */
+const expenseOutgoing = (amountText: string, accountId: string, editing: FinanceEntry | null) => {
+  const amount = parseFloat(amountText) || 0;
+  if (!editing || editing.entry_type !== "expense" || editing.account_id !== accountId) return amount;
+  return Math.max(0, Math.round((amount - Number(editing.amount)) * 100) / 100);
+};
+
 const loadPage = async () => {
   const [entries, accounts] = await Promise.all([
     loadAll<FinanceEntry>("finance_entries", "entry_date", false),
@@ -322,7 +332,7 @@ export default function IncomeExpensePage() {
               <ModeSelect value={form.payment_mode} onChange={(m) => setForm({ ...form, payment_mode: m, account_id: initialAccountId(accounts, m) })} />
             </Field>
             <Field label="Account">
-              <AccountSelect accounts={accounts} mode={form.payment_mode} value={form.account_id} onChange={(id) => setForm({ ...form, account_id: id })} outgoing={form.entry_type === "expense" && !editing ? parseFloat(form.amount) || 0 : undefined} />
+              <AccountSelect accounts={accounts} mode={form.payment_mode} value={form.account_id} onChange={(id) => setForm({ ...form, account_id: id })} outgoing={form.entry_type === "expense" ? expenseOutgoing(form.amount, form.account_id, editing) : undefined} />
             </Field>
             <Field label="Reference (UPI ref / cheque no.)">
               <input value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} className={inputClass} />

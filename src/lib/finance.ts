@@ -139,6 +139,8 @@ export interface SupplierBill {
   overall_discount_type?: "percent" | "amount";
   overall_discount_value?: number | null;
   overall_discount_amount?: number;
+  /** purchase invoices: round off (±₹0.99) included in amount */
+  round_off?: number;
   created_at?: string;
 }
 

@@ -30,6 +30,17 @@ interface PaymentLog {
   changed_at: string;
 }
 
+interface RecordLog {
+  id: string;
+  entity_type: string;
+  action: "changed" | "deleted";
+  label: string | null;
+  old_values: Record<string, unknown>;
+  new_values: Record<string, unknown> | null;
+  changed_by: string | null;
+  changed_at: string;
+}
+
 interface Row {
   id: string;
   at: string;
@@ -55,7 +66,33 @@ const TYPE_LABEL: Record<string, string> = {
   supplier_payment: "Supplier payment",
   customer_payment: "Customer payment",
   salary_payment: "Salary payment",
+  expense: "Expense",
+  income: "Income",
+  transfer: "Account transfer",
+  setting: "Setting",
 };
+
+// Fields of deleted or changed entries (record_change_log), in the order they are shown
+const RECORD_FIELDS: [string, string][] = [
+  ["entry_date", "Date"],
+  ["payment_date", "Date"],
+  ["transfer_date", "Date"],
+  ["investment_date", "Date"],
+  ["salary_month", "Salary month"],
+  ["entry_type", "Type"],
+  ["staff_id", "Staff"],
+  ["investor_name", "Investor"],
+  ["category", "Category"],
+  ["description", "Description"],
+  ["amount", "Amount"],
+  ["payment_mode", "Mode"],
+  ["account_id", "Account"],
+  ["from_account_id", "From"],
+  ["to_account_id", "To"],
+  ["reference", "Reference"],
+  ["notes", "Notes"],
+  ["value", "Value"],
+];
 
 const FIELD_LABEL: Record<string, string> = {
   unit_price: "Price",
@@ -78,11 +115,48 @@ const payDesc = (v: PaymentLog["old_values"]) =>
   `${formatCurrency(Number(v.amount ?? 0))} · ${modeLabel(methodMode(v.mode ?? v.method))}${v.account ? ` (${v.account})` : ""}`;
 
 const loadPage = async () => {
-  // Either log may not exist yet if its database update hasn't been run
-  const [prices, payments] = await Promise.all([
+  // A log may not exist yet if its database update hasn't been run
+  const [prices, payments, records, accounts, staff] = await Promise.all([
     loadAll<PriceLog>("price_change_log", "changed_at", false).catch(() => [] as PriceLog[]),
     loadAll<PaymentLog>("payment_change_log", "changed_at", false).catch(() => [] as PaymentLog[]),
+    loadAll<RecordLog>("record_change_log", "changed_at", false).catch(() => [] as RecordLog[]),
+    loadAll<{ id: string; name: string }>("finance_accounts", "name").catch(() => []),
+    loadAll<{ id: string; name: string }>("staff", "name").catch(() => []),
   ]);
+  const names = new Map([...accounts, ...staff].map((x) => [x.id, x.name]));
+  const show = (field: string, v: unknown): string => {
+    if (v === null || v === undefined || v === "") return "—";
+    if (field === "amount") return formatCurrency(Number(v));
+    if (field.endsWith("_date")) return formatDate(String(v));
+    if (field === "salary_month") return new Date(String(v)).toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+    if (field.endsWith("_id")) return names.get(String(v)) ?? "(removed)";
+    if (field === "payment_mode") return modeLabel(String(v));
+    if (typeof v === "object") return JSON.stringify(v);
+    return String(v);
+  };
+  const recordRows: Row[] = records.map((r) => {
+    const old = r.old_values ?? {};
+    const fields = RECORD_FIELDS.filter(([f]) => f in old);
+    if (r.action === "deleted") {
+      const shown = fields.filter(([f]) => ["amount", "value"].includes(f) || f.endsWith("_date"));
+      return {
+        id: `rc-${r.id}`, at: r.changed_at, type: TYPE_LABEL[r.entity_type] ?? r.entity_type, item: r.label || "—",
+        what: "Deleted",
+        before: shown.map(([f]) => show(f, old[f])).join(" · ") || "—",
+        after: "Deleted",
+        note: null, by: r.changed_by,
+      };
+    }
+    const nv = r.new_values ?? {};
+    const changed = fields.filter(([f]) => JSON.stringify(old[f]) !== JSON.stringify(nv[f]));
+    return {
+      id: `rc-${r.id}`, at: r.changed_at, type: TYPE_LABEL[r.entity_type] ?? r.entity_type, item: r.label || "—",
+      what: changed.map(([, l]) => l).join(", ") || "Details",
+      before: changed.map(([f]) => show(f, old[f])).join(" · ") || "—",
+      after: changed.map(([f]) => show(f, nv[f])).join(" · ") || "—",
+      note: null, by: r.changed_by,
+    };
+  });
   const rows: Row[] = [
     ...prices.map((p) => ({
       id: `pr-${p.id}`,
@@ -107,6 +181,7 @@ const loadPage = async () => {
       note: p.note,
       by: p.changed_by,
     })),
+    ...recordRows,
   ].sort((a, b) => (a.at < b.at ? 1 : -1));
   return { rows };
 };
@@ -131,7 +206,7 @@ export default function ChangeHistoryPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Change History" subtitle="Every corrected price or payment: the old value, the new value, who changed it and when" />
+      <PageHeader title="Change History" subtitle="Every corrected price or payment, and every deleted or changed expense, salary, transfer or setting: the old value, the new value, who changed it and when" />
       <ErrorBanner message={error} />
       <div className={cn(cardClass, "p-4 flex flex-wrap items-end gap-3")}>
         <DateRange from={from} to={to} onChange={(f, t) => { setFrom(f); setTo(t); }} />

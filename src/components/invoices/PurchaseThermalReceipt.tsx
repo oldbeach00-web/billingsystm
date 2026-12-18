@@ -34,6 +34,7 @@ export function PurchaseThermalReceipt({
   const isCancelled = bill.status === "cancelled";
   const total = Number(bill.amount || 0);
   const gstTotal = Number(bill.tax_amount || 0);
+  const roundOff = Number(bill.round_off || 0);
   const hasGst = gstTotal > 0;
   const supply = bill.supply_type === "inter" ? "inter" : "intra";
   const isInter = supply === "inter";
@@ -175,7 +176,7 @@ export function PurchaseThermalReceipt({
         <>
           <div className="th-kv">
             <span>Taxable value</span>
-            <span>{amt(round2(total - gstTotal))}</span>
+            <span>{amt(round2(total - gstTotal - roundOff))}</span>
           </div>
           {isInter ? (
             <div className="th-kv">
@@ -197,6 +198,12 @@ export function PurchaseThermalReceipt({
         </>
       )}
 
+      {roundOff !== 0 && (
+        <div className="th-kv">
+          <span>Round off</span>
+          <span>{amt(roundOff)}</span>
+        </div>
+      )}
       <div className="th-rule2" />
       <div className="th-kv th-grand">
         <span>TOTAL</span>

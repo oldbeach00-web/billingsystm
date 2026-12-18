@@ -27,6 +27,23 @@ export function toPaise(value: number): number {
   return Math.round(round2(value) * 100);
 }
 
+/**
+ * Round off on a purchase invoice: at most ±₹0.99 with 2 decimals, as
+ * private.check_round_off() in 20261231000000_purchases_records.sql allows.
+ * Returns the problem, or null when the value is fine.
+ */
+export function roundOffProblem(value: number): string | null {
+  if (!Number.isFinite(value)) return "Enter the round off as a number, e.g. -0.20.";
+  if (toPaise(value) / 100 !== value) return "The round off can have at most 2 decimals.";
+  if (Math.abs(value) >= 1) return "The round off must be between -0.99 and 0.99.";
+  return null;
+}
+
+/** The round off that brings a total to the nearest rupee (e.g. 1,180.21 → -0.21). */
+export function roundToRupee(total: number): number {
+  return round2(Math.round(round2(total)) - round2(total));
+}
+
 /** Clamps a numeric input into [min, max], mapping NaN to min. */
 export function clampNumber(value: number, min: number, max = Infinity): number {
   if (!Number.isFinite(value)) return min;
