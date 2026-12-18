@@ -361,7 +361,7 @@ export function computeProfitAndLoss(
   mode: PaymentMode | "all",
   /** Customer payment id → share of it that is GST (invoice tax ÷ invoice total) */
   gstShareByPayment?: Map<string, number>,
-  /** Supplier payment id → share of it that is GST (purchase invoice tax ÷ total) */
+  /** Supplier payment or supplier refund id → share of it that is GST (purchase invoice or return tax ÷ total) */
   gstShareBySupplierPayment?: Map<string, number>
 ): ProfitAndLoss {
   const rows = ledger.filter(
@@ -389,12 +389,13 @@ export function computeProfitAndLoss(
   const otherIncome = sum("income");
   // Money a supplier paid back after a price correction reduces what was paid
   const supplierPayments = round2(sum("supplier_payment") - sum("supplier_refund"));
-  // Purchase invoices carry GST too; that part is input tax credit, not a cost
-  const gstPaid = round2(
+  // Purchase invoices carry GST too; that part is input tax credit, not a cost.
+  // Money a supplier pays back carries its share of that GST back out.
+  const gstOut = (source: LedgerSource) =>
     rows
-      .filter((r) => r.source === "supplier_payment")
-      .reduce((s, r) => s + r.amount * (gstShareBySupplierPayment?.get(r.source_id) ?? 0), 0)
-  );
+      .filter((r) => r.source === source)
+      .reduce((s, r) => s + r.amount * (gstShareBySupplierPayment?.get(r.source_id) ?? 0), 0);
+  const gstPaid = round2(gstOut("supplier_payment") - gstOut("supplier_refund"));
   const salaries = sum("salary");
   const expenses = sum("expense");
 
