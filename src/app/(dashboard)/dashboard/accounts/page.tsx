@@ -196,6 +196,12 @@ export default function AccountsPage() {
       setError("Make another account the default for this mode before closing this one.");
       return;
     }
+    // Money left in a closed account would drop out of the totals
+    const held = balanceOf(a.id);
+    if (a.is_active && Math.abs(held) >= 0.005) {
+      setError(`"${a.name}" still holds ${formatCurrency(held)}. Move the money to another account with a transfer before closing it.`);
+      return;
+    }
     const { error: err } = await fdb("finance_accounts").update({ is_active: !a.is_active }).eq("id", a.id);
     if (err) setError(err.message);
     else await reload();

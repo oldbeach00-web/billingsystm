@@ -184,7 +184,8 @@ export function ProductForm({ initialData }: ProductFormProps) {
 
     const payload = {
       name: formData.name,
-      sku: formData.sku,
+      // Saved without spaces around it; the database also refuses a SKU that differs only by letter case
+      sku: formData.sku.trim(),
       // Optional; empty means the product has no barcode
       barcode: barcode || null,
       description: formData.description || null,
