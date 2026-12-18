@@ -89,7 +89,8 @@ $$;
 revoke all on function private.restore_cost_after_purchase(uuid, uuid, numeric, numeric, text, text) from public, anon;
 grant execute on function private.restore_cost_after_purchase(uuid, uuid, numeric, numeric, text, text) to authenticated;
 
--- In-place edits of four functions (exact text checks; the migration stops if any is not found)
+-- In-place edits of four functions (exact text checks; the migration stops if any is not found).
+-- Line ends are made plain (\n) first: the live copies of these functions were saved with Windows line ends.
 do $sup$
 declare
   f text;
@@ -99,7 +100,7 @@ declare
 begin
   -- create_purchase_invoice: keep the cost choice on the bill, and each line's cost before
   f := 'public.create_purchase_invoice(uuid,text,date,date,text,text,boolean,boolean,jsonb,jsonb,text,numeric)';
-  d := pg_get_functiondef(f::regprocedure);
+  d := replace(pg_get_functiondef(f::regprocedure), chr(13), '');  -- live copies have Windows line ends
   d2 := regexp_replace(d,
     'overall_discount_type, overall_discount_value, overall_discount_amount\s*\)\s*values\s*\(',
     E'overall_discount_type, overall_discount_value, overall_discount_amount, update_cost_price\n  ) values (');
@@ -122,7 +123,7 @@ begin
   -- edit_purchase_invoice: follow the stored cost choice; new lines keep their cost before;
   -- products taken off the invoice get their cost back
   f := 'public.edit_purchase_invoice(uuid,text,date,date,text,text,jsonb,text,numeric,jsonb,text)';
-  d := pg_get_functiondef(f::regprocedure);
+  d := replace(pg_get_functiondef(f::regprocedure), chr(13), '');  -- live copies have Windows line ends
   d2 := regexp_replace(d, '(\n  v_label text;\n)begin\n',
     E'\\1  v_old_costs jsonb;\nbegin\n');
   d2 := regexp_replace(d2,
@@ -168,7 +169,7 @@ begin
 
   -- correct_purchase_invoice_prices: follow the stored cost choice
   f := 'public.correct_purchase_invoice_prices(uuid,jsonb,jsonb,text)';
-  d := pg_get_functiondef(f::regprocedure);
+  d := replace(pg_get_functiondef(f::regprocedure), chr(13), '');  -- live copies have Windows line ends
   d2 := replace(d,
     E'-- Cost price follows the latest purchase only; stock quantities never change\n  if v_bill.stock_updated then',
     E'-- Cost price follows the latest purchase only; stock quantities never change\n  if v_bill.stock_updated and v_bill.update_cost_price then');
@@ -182,7 +183,7 @@ begin
 
   -- correct_supplier_payment: can't go below what the supplier already gave back on the bill
   f := 'public.correct_supplier_payment(uuid,numeric,text,uuid,text)';
-  d := pg_get_functiondef(f::regprocedure);
+  d := replace(pg_get_functiondef(f::regprocedure), chr(13), '');  -- live copies have Windows line ends
   d2 := replace(d, '
     v_new_paid := v_bill.amount_paid - v_pay.amount + v_amount;
 ', '

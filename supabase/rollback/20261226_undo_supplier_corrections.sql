@@ -12,7 +12,7 @@ declare
   d2 text;
 begin
   f := 'public.create_purchase_invoice(uuid,text,date,date,text,text,boolean,boolean,jsonb,jsonb,text,numeric)';
-  d := pg_get_functiondef(f::regprocedure);
+  d := replace(pg_get_functiondef(f::regprocedure), chr(13), '');  -- live copies have Windows line ends
   d2 := replace(d, E'overall_discount_amount, update_cost_price\n  ) values (', E'overall_discount_amount\n  ) values (');
   d2 := replace(d2, E'v_overall_total,\n    coalesce(p_update_stock, true) and coalesce(p_update_cost_price, true)\n  )\n  returning id into v_bill_id;',
                     E'v_overall_total\n  )\n  returning id into v_bill_id;');
@@ -26,7 +26,7 @@ begin
   if d2 <> d then execute d2; end if;
 
   f := 'public.edit_purchase_invoice(uuid,text,date,date,text,text,jsonb,text,numeric,jsonb,text)';
-  d := pg_get_functiondef(f::regprocedure);
+  d := replace(pg_get_functiondef(f::regprocedure), chr(13), '');  -- live copies have Windows line ends
   d2 := replace(d, E'  v_old_costs jsonb;\n', '');
   d2 := regexp_replace(d2, '  -- the cost each product had before this invoice \(from its first line\)\n.*?order by product_id, created_at, line_no\) x;\n', '');
   d2 := replace(d2, E'total_amount, cost_before\n  )\n  select p_bill_id,', E'total_amount\n  )\n  select p_bill_id,');
@@ -41,7 +41,7 @@ begin
   if d2 <> d then execute d2; end if;
 
   f := 'public.correct_purchase_invoice_prices(uuid,jsonb,jsonb,text)';
-  d := pg_get_functiondef(f::regprocedure);
+  d := replace(pg_get_functiondef(f::regprocedure), chr(13), '');  -- live copies have Windows line ends
   d2 := replace(d, 'if v_bill.stock_updated and v_bill.update_cost_price then', 'if v_bill.stock_updated then');
   d2 := replace(d2, 'and ob.stock_updated and ob.update_cost_price', 'and ob.stock_updated');
   if position('update_cost_price' in d2) > 0 then
@@ -50,7 +50,7 @@ begin
   if d2 <> d then execute d2; end if;
 
   f := 'public.correct_supplier_payment(uuid,numeric,text,uuid,text)';
-  d := pg_get_functiondef(f::regprocedure);
+  d := replace(pg_get_functiondef(f::regprocedure), chr(13), '');  -- live copies have Windows line ends
   d2 := regexp_replace(d, '    if v_new_paid < 0 then\n      raise exception ''The supplier has already given back money.*?\n    end if;\n', '');
   if position('already given back' in d2) > 0 then
     raise exception 'correct_supplier_payment: could not undo.';
