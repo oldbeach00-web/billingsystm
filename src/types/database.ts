@@ -75,6 +75,8 @@ export interface Category {
 export interface Product {
   id: string;
   sku: string;
+  /** Barcode Number (optional, unique across products ignoring case) */
+  barcode?: string | null;
   name: string;
   description: string | null;
   /** Legacy GST field: no longer shown or edited, kept for old data */
@@ -295,6 +297,7 @@ export type Database = {
         Insert: {
           id?: string;
           sku: string;
+          barcode?: string | null;
           name: string;
           description?: string | null;
           hsn_sac?: string | null;
@@ -315,6 +318,7 @@ export type Database = {
         Update: {
           id?: string;
           sku?: string;
+          barcode?: string | null;
           name?: string;
           description?: string | null;
           hsn_sac?: string | null;

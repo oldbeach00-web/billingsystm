@@ -1,15 +1,39 @@
 "use client";
 
 import { confirmPriceChanges } from "@/components/finance/ui";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { db } from '@/lib/db';
+import { db, fetchAllRows } from '@/lib/db';
 import type { Category, Product } from "@/types/database";
 import { Loader2, ArrowLeft, Save, AlertCircle } from "lucide-react";
 import Link from "next/link";
 import { isValidGstRate, lineGst } from "@/lib/billing";
 import { formatCurrency } from "@/lib/utils";
 import { GstRateInput } from "@/components/GstRateInput";
+import { BARCODE_MAX_LENGTH, barcodeClash, barcodeProblem, normaliseBarcode } from "@/lib/barcode";
+
+type CodeOwner = { id: string; name: string | null; sku: string | null; barcode?: string | null };
+
+/** Every product's name, SKU and barcode, to keep barcodes unique. */
+async function loadCodeOwners(): Promise<CodeOwner[] | null> {
+  const { data, error } = await fetchAllRows<CodeOwner>(() =>
+    (db.from("products") as unknown as { select: (s: string) => { order: (k: string) => { range: (a: number, b: number) => PromiseLike<{ data: unknown; error: { message: string } | null }> } } })
+      .select("id, name, sku, barcode")
+      .order("id")
+  );
+  return error ? null : data;
+}
+
+/** A database refusal of the barcode, in plain words (null for other errors). */
+function barcodeSaveError(message: string): string | null {
+  if (message.includes("products_barcode_key")) {
+    return "This barcode is already used by another product. Each product needs its own barcode.";
+  }
+  if (message.includes("products_barcode_format")) {
+    return `Barcode must be 1 to ${BARCODE_MAX_LENGTH} letters, numbers or symbols, with no spaces.`;
+  }
+  return null;
+}
 
 /** Common units offered as suggestions; any other unit can be typed. */
 const UNIT_OPTIONS: { value: string; label: string }[] = [
@@ -49,10 +73,17 @@ export function ProductForm({ initialData }: ProductFormProps) {
   const [usedUnits, setUsedUnits] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [barcodeError, setBarcodeError] = useState<string | null>(null);
+  const [codeOwners, setCodeOwners] = useState<CodeOwner[]>([]);
+  // Guards against a second save (a double click or a second Enter) while the
+  // first is still running, so one product is never created twice
+  const savingRef = useRef(false);
+  const savedRef = useRef(false);
 
   const [formData, setFormData] = useState({
     name: initialData?.name || "",
     sku: initialData?.sku || "",
+    barcode: initialData?.barcode || "",
     description: initialData?.description || "",
     category_id: initialData?.category_id || "",
     unit_price: initialData?.unit_price?.toString() || "",
@@ -89,6 +120,10 @@ export function ProductForm({ initialData }: ProductFormProps) {
     // Units already used on other products are suggested too
     db.from("products").select("unit_of_measure").then(({ data }: { data: Array<{ unit_of_measure: string | null }> | null }) => {
       if (data) setUsedUnits(data.map((r) => (r.unit_of_measure || "").trim()).filter(Boolean));
+    });
+    // Other products' barcodes and SKUs, to warn about a repeated barcode early
+    loadCodeOwners().then((owners) => {
+      if (owners) setCodeOwners(owners);
     });
     }, []);
 
@@ -127,14 +162,31 @@ export function ProductForm({ initialData }: ProductFormProps) {
 
     return `${prefix}${String(nextNumber).padStart(3, "0")}`;
   };
+  /** Checks the barcode against the format rule and the products loaded with the form. */
+  const checkBarcode = (raw: string, owners: CodeOwner[] = codeOwners): string | null =>
+    barcodeProblem(raw) ?? barcodeClash(owners, raw, initialData?.id);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current || savedRef.current) return;
+    savingRef.current = true;
     setIsSaving(true);
     setError(null);
+    try {
+      await saveProduct();
+    } finally {
+      savingRef.current = false;
+    }
+  };
+
+  const saveProduct = async () => {
+    const barcode = normaliseBarcode(formData.barcode);
 
     const payload = {
       name: formData.name,
       sku: formData.sku,
+      // Optional; empty means the product has no barcode
+      barcode: barcode || null,
       description: formData.description || null,
       category_id: formData.category_id || null,
       unit_price: parseFloat(formData.unit_price) || 0,
@@ -165,6 +217,21 @@ export function ProductForm({ initialData }: ProductFormProps) {
       setError("HSN / SAC code must be 4 to 8 digits.");
       setIsSaving(false);
       return;
+    }
+
+    if (barcode) {
+      // Check against the products as they are now, not as they were when the
+      // form opened (the database also refuses a repeated barcode)
+      const owners = (await loadCodeOwners()) ?? codeOwners;
+      setCodeOwners(owners);
+      const problem = checkBarcode(barcode, owners);
+      if (problem) {
+        setBarcodeError(problem);
+        setError(problem);
+        setIsSaving(false);
+        document.getElementById("product-barcode")?.focus();
+        return;
+      }
     }
 
     if (
@@ -219,9 +286,13 @@ export function ProductForm({ initialData }: ProductFormProps) {
     }
 
     if (apiError) {
-      setError(apiError.message);
+      const friendly = barcodeSaveError(apiError.message);
+      if (friendly) setBarcodeError(friendly);
+      setError(friendly ?? apiError.message);
       setIsSaving(false);
     } else {
+      // Saved: ignore any further submit while the page moves on
+      savedRef.current = true;
       router.push("/dashboard/products");
       router.refresh();
     }
@@ -314,6 +385,50 @@ export function ProductForm({ initialData }: ProductFormProps) {
                     <option key={cat.id} value={cat.id}>{cat.name}</option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label htmlFor="product-barcode" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Barcode Number
+                </label>
+                <input
+                  id="product-barcode"
+                  type="text"
+                  name="barcode"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={formData.barcode}
+                  onChange={(e) => {
+                    handleChange(e);
+                    setBarcodeError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    // A barcode scanner types the code and presses Enter: keep
+                    // the code in this box and check it, instead of saving the form
+                    if (e.key !== "Enter") return;
+                    e.preventDefault();
+                    const code = normaliseBarcode(formData.barcode);
+                    setFormData((prev) => ({ ...prev, barcode: code }));
+                    setBarcodeError(checkBarcode(code));
+                  }}
+                  onBlur={() => {
+                    const code = normaliseBarcode(formData.barcode);
+                    setFormData((prev) => ({ ...prev, barcode: code }));
+                    setBarcodeError(checkBarcode(code));
+                  }}
+                  placeholder="Scan or type the barcode"
+                  aria-invalid={barcodeError ? true : undefined}
+                  aria-describedby="product-barcode-help"
+                  className={`w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 ${barcodeError ? "border-red-500 dark:border-red-500" : "border-gray-300 dark:border-gray-600"}`}
+                />
+                {barcodeError ? (
+                  <p id="product-barcode-help" role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {barcodeError}
+                  </p>
+                ) : (
+                  <p id="product-barcode-help" className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    Optional. Scan it with a barcode scanner or type it. Each product needs its own barcode.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
