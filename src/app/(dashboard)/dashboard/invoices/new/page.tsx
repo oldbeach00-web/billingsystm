@@ -23,6 +23,7 @@ import { DiscountInput } from "@/components/DiscountInput";
 import {
   clampNumber,
   computeInvoiceTotals,
+  stateFromGstin,
   computeLineAmounts,
   computePaymentStatus,
   type DiscountType,
@@ -298,7 +299,7 @@ export default function NewInvoicePage() {
               name: c.name,
               phone: c.phone || "",
               billing_address: c.billing_address || "",
-              state: c.state || "",
+              state: c.state || stateFromGstin(c.gstin) || "",
             });
           }
           setLines(
@@ -410,7 +411,7 @@ export default function NewInvoicePage() {
             : undefined;
           setCustomer(
             savedCustomer
-              ? { ...saved.customer, state: savedCustomer.state || "" }
+              ? { ...saved.customer, state: savedCustomer.state || stateFromGstin(savedCustomer.gstin) || "" }
               : saved.customer
           );
           setLines(
@@ -657,7 +658,7 @@ export default function NewInvoicePage() {
       // Retail: keep a phone typed before picking when the record has none
       phone: c.phone || (priceType === "retail" ? prev.phone : "") || "",
       billing_address: c.billing_address || "",
-      state: c.state || "",
+      state: c.state || stateFromGstin(c.gstin) || "",
     }));
 
     setShowCustomerDropdown(false);
@@ -991,7 +992,7 @@ export default function NewInvoicePage() {
             name: existing.name,
             phone: existing.phone || retailerPhone,
             billing_address: existing.billing_address || "",
-            state: existing.state || "",
+            state: existing.state || stateFromGstin(existing.gstin) || "",
           }));
         }
       }
@@ -1116,9 +1117,12 @@ export default function NewInvoicePage() {
         tax_rate: l.tax_rate,
       }));
 
+      // A bill made from a saved draft goes through create_invoice_from_draft, which locks the
+      // draft, makes the bill and cancels the draft in one step, so the draft can't become two bills.
       const { data: rpcRes, error: rpcErr } = await db.rpc(
-        "create_invoice",
+        sourceDraft ? "create_invoice_from_draft" : "create_invoice",
         {
+          ...(sourceDraft ? { p_draft_id: sourceDraft.id } : {}),
           p_customer_id: customerId,
           p_is_draft: isDraft,
           p_issue_date: issueDate,
@@ -1157,19 +1161,8 @@ export default function NewInvoicePage() {
 
       localStorage.removeItem(DRAFT_KEY);
 
-      // The saved draft this bill came from is replaced: cancel it so it
-      // doesn't stay in the list. (Drafts never moved stock or money.)
-      let draftNote = "";
-      if (sourceDraft) {
-        const { error: cancelErr } = await db.rpc("cancel_invoice", {
-          p_invoice_id: sourceDraft.id,
-          p_reason: `Replaced by ${isDraft ? "draft" : "invoice"} #${created.invoice_number}`,
-          p_refund_payments: false,
-        });
-        draftNote = cancelErr
-          ? ` The old draft #${sourceDraft.invoice_number} could not be removed; cancel it from Invoices.`
-          : ` Draft #${sourceDraft.invoice_number} was replaced.`;
-      }
+      // The draft this bill came from was cancelled in the same step
+      const draftNote = sourceDraft ? ` Draft #${sourceDraft.invoice_number} was replaced.` : "";
 
       setSuccessMessage(
         `Invoice #${created.invoice_number} ${

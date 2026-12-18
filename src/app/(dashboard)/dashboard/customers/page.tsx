@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { WALK_IN_NAME } from "@/lib/walkIn";
-import { INDIAN_STATES } from "@/lib/billing";
+import { INDIAN_STATES, normalizeState, stateFromGstin } from "@/lib/billing";
 import { isDuplicateError } from "@/lib/customerKind";
 import { normalizePhone, phoneError, retailerNameError, RETAILER_NAME_MAX } from "@/lib/retailer";
 
@@ -290,6 +290,13 @@ export default function CustomersPage() {
       setModalError("GSTIN must be 15 characters, e.g. 32ABCDE1234F1Z5.");
       return;
     }
+    // The GSTIN's first two digits give the customer's state: fill it in when empty, and
+    // refuse a State that disagrees (it decides CGST + SGST or IGST on their bills)
+    const gstinState = stateFromGstin(gstin);
+    if (gstinState && formData.state.trim() && normalizeState(formData.state) !== normalizeState(gstinState)) {
+      setModalError(`This GSTIN is registered in ${gstinState}, but the State is ${formData.state.trim()}. Please check which is right.`);
+      return;
+    }
 
     setIsSaving(true);
     setModalError(null);
@@ -299,7 +306,7 @@ export default function CustomersPage() {
       phone: formData.phone.trim() || null,
       billing_address: formData.billing_address.trim() || null,
       // Decides CGST + SGST (same state as the shop) or IGST (other state)
-      state: formData.state.trim() || null,
+      state: formData.state.trim() || gstinState || null,
       // Printed on the customer's tax invoices (needed for B2B bills)
       gstin: gstin || null,
       email: formData.email.trim() || null,
@@ -645,7 +652,7 @@ export default function CustomersPage() {
                   onChange={(e) => setFormData({ ...formData, state: e.target.value })}
                   className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
-                  <option value="">Not set (billed as same state as shop)</option>
+                  <option value="">Not set (taken from the GSTIN, else the shop&apos;s state)</option>
                   {formData.state &&
                     !(INDIAN_STATES as readonly string[]).includes(formData.state) && (
                       <option value={formData.state}>{formData.state}</option>
