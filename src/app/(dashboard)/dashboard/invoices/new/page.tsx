@@ -12,7 +12,6 @@ import {
   Loader2,
   AlertCircle,
   Eye,
-  UserPlus,
   CheckCircle,
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
@@ -43,6 +42,14 @@ import {
   WALK_IN_NAME,
   isWalkInCustomer,
 } from "@/lib/walkIn";
+import {
+  ambiguousSavedRetailer,
+  matchSavedRetailer,
+  normalizePhone,
+  phoneError,
+  retailerNameError,
+  RETAILER_NAME_MAX,
+} from "@/lib/retailer";
 
 // ─── Draft Persistence ────────────────────────────────────────────────────────
 const DRAFT_KEY = "new_invoice_draft_v1";
@@ -220,10 +227,12 @@ export default function NewInvoicePage() {
     phone: "",
     billing_address: "",
   });
-  const [customerSearch, setCustomerSearch] = useState("");
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
-  const [showNewCustomerForm, setShowNewCustomerForm] = useState(false);
+  // Problems with the retailer name / phone, shown under each field
+  const [customerErrors, setCustomerErrors] = useState<{ name?: string; phone?: string }>({});
   const customerRef = useRef<HTMLDivElement>(null);
+  const retailerNameRef = useRef<HTMLInputElement>(null);
+  const retailerPhoneRef = useRef<HTMLInputElement>(null);
 
   // Product search
   const [productSearch, setProductSearch] = useState("");
@@ -280,7 +289,6 @@ export default function NewInvoicePage() {
           if (!c || isWalkInCustomer(c)) {
             // Walk-in bills are no longer made: choose the customer before confirming
             setCustomer({ id: null, name: "", phone: "", billing_address: "" });
-            setCustomerSearch("");
           } else {
             setCustomer({
               id: c.id,
@@ -289,7 +297,6 @@ export default function NewInvoicePage() {
               billing_address: c.billing_address || "",
               state: c.state || "",
             });
-            setCustomerSearch(c.name);
           }
           setLines(
             draftInv.items.length > 0
@@ -348,7 +355,8 @@ export default function NewInvoicePage() {
         if (raw) {
           const saved = JSON.parse(raw) as {
             customer: BillCustomer;
-            customerSearch: string;
+            /** drafts saved before the Retailer Name field: text typed in the search box */
+            customerSearch?: string;
             lines: BillLineItem[];
             globalDiscount: number;
             globalDiscountType?: DiscountType;
@@ -383,6 +391,11 @@ export default function NewInvoicePage() {
             saved.customerSearch = "";
           }
 
+          // Older drafts kept a name typed in the search box apart from the customer
+          if (!saved.customer.id && !saved.customer.name && saved.customerSearch) {
+            saved.customer = { ...saved.customer, name: saved.customerSearch };
+          }
+
           // Refresh the customer's state, which may have been set since
           const savedCustomer = saved.customer.id
             ? loadedCustomers.find((c) => c.id === saved.customer.id)
@@ -391,9 +404,6 @@ export default function NewInvoicePage() {
             savedCustomer
               ? { ...saved.customer, state: savedCustomer.state || "" }
               : saved.customer
-          );
-          setCustomerSearch(
-            saved.customerSearch || saved.customer.name
           );
           setLines(
             relinkedLines.length > 0
@@ -442,7 +452,6 @@ export default function NewInvoicePage() {
     draftTimerRef.current = setTimeout(() => {
       const draft = {
         customer,
-        customerSearch,
         lines,
         globalDiscount,
         globalDiscountType,
@@ -469,7 +478,6 @@ export default function NewInvoicePage() {
     };
   }, [
     customer,
-    customerSearch,
     lines,
     globalDiscount,
     globalDiscountType,
@@ -495,7 +503,7 @@ export default function NewInvoicePage() {
       billing_address: "",
     });
 
-    setCustomerSearch("");
+    setCustomerErrors({});
     setLines([newLineItem()]);
     setGlobalDiscount(0);
     setGlobalDiscountType("percent");
@@ -597,27 +605,37 @@ export default function NewInvoicePage() {
 
   // ─── Customer handlers ──────────────────────────────────────────────────
 
-  const filteredCustomers = customers.filter(
-    (c) =>
-      !isWalkInCustomer(c) &&
-      (c.name
-        .toLowerCase()
-        .includes(customerSearch.toLowerCase()) ||
-        (c.phone || "").includes(customerSearch))
-  );
+  // Saved retailers matching what is typed in Retailer Name (or Phone Number)
+  const typedName = customer.name.trim().toLowerCase();
+  const typedPhone = normalizePhone(customer.phone);
+  const filteredCustomers = customer.id
+    ? []
+    : customers
+        .filter(
+          (c) =>
+            !isWalkInCustomer(c) &&
+            ((typedName !== "" && c.name.toLowerCase().includes(typedName)) ||
+              (typedPhone.length >= 3 && normalizePhone(c.phone).includes(typedPhone)))
+        )
+        .slice(0, 50);
+
+  // Phone the picked retailer already has on record ("" when none yet)
+  const savedPhoneOfPicked = customer.id
+    ? (customers.find((c) => c.id === customer.id)?.phone || "").trim()
+    : "";
 
   const selectExistingCustomer = (c: Customer) => {
-    setCustomer({
+    setCustomer((prev) => ({
       id: c.id,
       name: c.name,
-      phone: c.phone || "",
+      // Keep a phone typed before picking when the record has none
+      phone: c.phone || prev.phone || "",
       billing_address: c.billing_address || "",
       state: c.state || "",
-    });
+    }));
 
-    setCustomerSearch(c.name);
     setShowCustomerDropdown(false);
-    setShowNewCustomerForm(false);
+    setCustomerErrors({});
   };
 
 
@@ -629,8 +647,8 @@ export default function NewInvoicePage() {
       billing_address: "",
     });
 
-    setCustomerSearch("");
-    setShowNewCustomerForm(false);
+    setCustomerErrors({});
+    setShowCustomerDropdown(false);
   };
 
   // ─── Line item handlers ─────────────────────────────────────────────────
@@ -764,18 +782,41 @@ export default function NewInvoicePage() {
   ) => {
     if (isSaving) return;
 
-    if (!customer.name.trim()) {
-      setError(
-        "Please add a customer before confirming."
-      );
-      return;
-    }
+    // ── Retailer details: name required, phone optional (10 digits) ──
+    const nameProblem =
+      retailerNameError(customer.name) ??
+      // Walk-in sales were removed: every bill needs a real customer
+      (!customer.id && isWalkInCustomer(customer)
+        ? `Enter the retailer's own name (not "${WALK_IN_NAME}").`
+        : null) ??
+      (!customer.id &&
+      ambiguousSavedRetailer(
+        customers.filter((c) => !isWalkInCustomer(c)),
+        customer.name,
+        customer.phone
+      )
+        ? `More than one saved retailer is called "${customer.name.trim()}". Pick the right one from the list.`
+        : null);
+    // A picked retailer's phone on record isn't checked again
+    const phoneProblem =
+      customer.id && savedPhoneOfPicked ? null : phoneError(customer.phone);
 
-    // Walk-in sales were removed: every bill needs a real customer
-    if (!customer.id && isWalkInCustomer(customer)) {
-      setError(`Enter the customer's own name (not "${WALK_IN_NAME}").`);
+    if (nameProblem || phoneProblem) {
+      setCustomerErrors({
+        name: nameProblem ?? undefined,
+        phone: phoneProblem ?? undefined,
+      });
+      setError(nameProblem ?? phoneProblem);
+      setSuccessMessage(null);
+      const field = nameProblem ? retailerNameRef.current : retailerPhoneRef.current;
+      field?.focus();
+      field?.scrollIntoView?.({ block: "center", behavior: "smooth" });
       return;
     }
+    setCustomerErrors({});
+
+    const retailerName = customer.name.trim().replace(/\s+/g, " ");
+    const retailerPhone = normalizePhone(customer.phone);
 
     const validLines = lines.filter(
       (l) => l.description.trim()
@@ -878,7 +919,49 @@ export default function NewInvoicePage() {
 
       let customerId = customer.id;
 
-      if (!customerId && customer.name.trim()) {
+      // A typed name that is already a saved retailer uses that record
+      // instead of adding the same shop twice
+      if (!customerId) {
+        const existing = matchSavedRetailer(
+          customers.filter((c) => !isWalkInCustomer(c)),
+          retailerName,
+          retailerPhone
+        );
+        if (existing) {
+          customerId = existing.id;
+          const existingId = existing.id;
+          setCustomer((c) => ({
+            ...c,
+            id: existingId,
+            name: existing.name,
+            phone: existing.phone || retailerPhone,
+            billing_address: existing.billing_address || "",
+            state: existing.state || "",
+          }));
+        }
+      }
+
+      // Phone typed for a saved retailer who has none on record yet
+      if (customerId && retailerPhone) {
+        const rec = customers.find((c) => c.id === customerId);
+        if (rec && !(rec.phone || "").trim()) {
+          const { error: phoneErr } = await db
+            .from("customers")
+            .update({ phone: retailerPhone })
+            .eq("id", customerId);
+          if (phoneErr) {
+            throw new Error(
+              "Error saving the phone number: " + phoneErr.message
+            );
+          }
+          const recId = customerId;
+          setCustomers((list) =>
+            list.map((c) => (c.id === recId ? { ...c, phone: retailerPhone } : c))
+          );
+        }
+      }
+
+      if (!customerId) {
         const {
           data: rawNewCust,
           error: custErr,
@@ -886,8 +969,8 @@ export default function NewInvoicePage() {
           .from("customers")
           .insert([
             {
-              name: customer.name,
-              phone: customer.phone || null,
+              name: retailerName,
+              phone: retailerPhone || null,
               billing_address:
                 customer.billing_address || null,
               state: customer.state || null,
@@ -1167,7 +1250,7 @@ export default function NewInvoicePage() {
             <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
-                  Customer
+                  Customer / Retailer
                 </h3>
                 <div className="flex items-center gap-2" data-price-type={priceType}>
                   <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Bill type</span>
@@ -1196,208 +1279,212 @@ export default function NewInvoicePage() {
                 </div>
               </div>
 
-              {customer.id ||
-              showNewCustomerForm ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-medium text-gray-900 dark:text-white">
-                      {showNewCustomerForm
-                        ? "New Customer"
-                        : customer.name}
+              <div className="space-y-3" data-retailer-details>
+                {customer.id && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-indigo-50 dark:bg-indigo-900/20 px-3 py-2">
+                    <span className="text-sm text-indigo-800 dark:text-indigo-200">
+                      Saved retailer: <span className="font-medium">{customer.name}</span>
                     </span>
-
                     <button
+                      type="button"
                       onClick={clearCustomer}
-                      className="text-gray-400 hover:text-red-500"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-red-600"
+                      title="Choose another retailer"
                     >
                       <X className="w-4 h-4" />
+                      Change
                     </button>
                   </div>
+                )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                        Name *
-                      </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div ref={customerRef} className="relative">
+                    <label
+                      htmlFor="retailer-name"
+                      className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+                    >
+                      Retailer Name <span className="text-red-500">*</span>
+                    </label>
 
-                      <input
-                        value={customer.name}
-                        onChange={(e) =>
-                          setCustomer((c) => ({
-                            ...c,
-                            name: e.target.value,
-                          }))
-                        }
-                        className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        placeholder="Customer name"
-                        readOnly={!!customer.id}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                        Phone
-                      </label>
-
-                      <input
-                        value={customer.phone}
-                        onChange={(e) =>
-                          setCustomer((c) => ({
-                            ...c,
-                            phone: e.target.value,
-                          }))
-                        }
-                        className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        placeholder="Phone number"
-                        readOnly={!!customer.id}
-                      />
-                    </div>
-
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                        Address
-                      </label>
-
-                      <input
-                        value={
-                          customer.billing_address
-                        }
-                        onChange={(e) =>
-                          setCustomer((c) => ({
-                            ...c,
-                            billing_address:
-                              e.target.value,
-                          }))
-                        }
-                        className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        placeholder="Billing address"
-                        readOnly={!!customer.id}
-                      />
-                    </div>
-
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                        State (for GST)
-                      </label>
-
-                      {customer.id ? (
-                        <input
-                          value={customer.state || "Not set (same state as shop)"}
-                          readOnly
-                          className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
-                        />
-                      ) : (
-                        <select
-                          value={customer.state || ""}
-                          onChange={(e) =>
-                            setCustomer((c) => ({
-                              ...c,
-                              state: e.target.value,
-                            }))
-                          }
-                          className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        >
-                          <option value="">Not set (same state as shop)</option>
-                          {INDIAN_STATES.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
+                    <div className="relative">
+                      {!customer.id && (
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                       )}
+                      <input
+                        id="retailer-name"
+                        ref={retailerNameRef}
+                        value={customer.name}
+                        onChange={(e) => {
+                          const name = e.target.value;
+                          setCustomer((c) => ({ ...c, name }));
+                          setShowCustomerDropdown(true);
+                          if (customerErrors.name) {
+                            setCustomerErrors((er) => ({ ...er, name: undefined }));
+                          }
+                        }}
+                        onFocus={() => {
+                          if (!customer.id) setShowCustomerDropdown(true);
+                        }}
+                        onBlur={() => {
+                          // Tidy spaces once the field is left
+                          if (!customer.id) {
+                            setCustomer((c) => ({ ...c, name: c.name.trim().replace(/\s+/g, " ") }));
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") setShowCustomerDropdown(false);
+                        }}
+                        readOnly={!!customer.id}
+                        required
+                        aria-required="true"
+                        aria-invalid={!!customerErrors.name}
+                        aria-describedby={customerErrors.name ? "retailer-name-error" : undefined}
+                        maxLength={RETAILER_NAME_MAX}
+                        autoComplete="off"
+                        className={cn(
+                          "w-full py-2 text-sm border rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2",
+                          customer.id ? "px-3" : "pl-9 pr-3",
+                          customerErrors.name
+                            ? "border-red-500 focus:ring-red-500"
+                            : "border-gray-300 dark:border-gray-600 focus:ring-indigo-500"
+                        )}
+                        placeholder="Type or search retailer name"
+                      />
                     </div>
 
+                    {customerErrors.name && (
+                      <p id="retailer-name-error" role="alert" className="mt-1 text-xs text-red-600">
+                        {customerErrors.name}
+                      </p>
+                    )}
+
+                    {showCustomerDropdown && !customer.id && filteredCustomers.length > 0 && (
+                      <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-20 max-h-60 overflow-y-auto">
+                        <p className="px-4 pt-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-gray-400">
+                          Saved retailers
+                        </p>
+                        {filteredCustomers.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => selectExistingCustomer(c)}
+                            className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                          >
+                            <p className="text-sm font-medium text-gray-900 dark:text-white">
+                              {c.name}
+                            </p>
+                            <p className="text-xs text-gray-500 dark:text-gray-400">
+                              {c.phone || "No phone"}
+                            </p>
+                          </button>
+                        ))}
+                        <p className="border-t border-gray-200 dark:border-gray-700 px-4 py-2 text-xs text-gray-500 dark:text-gray-400">
+                          Not in the list? Keep typing: a new retailer is added when you save.
+                        </p>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ) : (
-                <div
-                  ref={customerRef}
-                  className="relative"
-                >
-                  <div className="flex flex-col sm:flex-row gap-2">
-                  <div className="relative flex-1">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+
+                  <div>
+                    <label
+                      htmlFor="retailer-phone"
+                      className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1"
+                    >
+                      Phone Number <span className="font-normal text-gray-400">(optional)</span>
+                    </label>
 
                     <input
-                      value={customerSearch}
+                      id="retailer-phone"
+                      ref={retailerPhoneRef}
+                      type="tel"
+                      inputMode="tel"
+                      value={customer.phone}
                       onChange={(e) => {
-                        setCustomerSearch(
-                          e.target.value
-                        );
-                        setShowCustomerDropdown(
-                          true
-                        );
+                        const phone = e.target.value;
+                        setCustomer((c) => ({ ...c, phone }));
+                        if (!customer.id) setShowCustomerDropdown(true);
+                        if (customerErrors.phone) {
+                          setCustomerErrors((er) => ({ ...er, phone: undefined }));
+                        }
                       }}
-                      onFocus={() =>
-                        setShowCustomerDropdown(
-                          true
-                        )}
-                      className="w-full pl-9 pr-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      placeholder="Search existing customer by name or phone..."
+                      readOnly={!!customer.id && !!savedPhoneOfPicked}
+                      aria-invalid={!!customerErrors.phone}
+                      aria-describedby={customerErrors.phone ? "retailer-phone-error" : undefined}
+                      maxLength={16}
+                      autoComplete="off"
+                      className={cn(
+                        "w-full px-3 py-2 text-sm border rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2",
+                        customerErrors.phone
+                          ? "border-red-500 focus:ring-red-500"
+                          : "border-gray-300 dark:border-gray-600 focus:ring-indigo-500"
+                      )}
+                      placeholder="10-digit mobile number"
+                    />
+
+                    {customerErrors.phone ? (
+                      <p id="retailer-phone-error" role="alert" className="mt-1 text-xs text-red-600">
+                        {customerErrors.phone}
+                      </p>
+                    ) : customer.id && !savedPhoneOfPicked ? (
+                      <p className="mt-1 text-xs text-gray-400">
+                        No phone saved for this retailer yet. One typed here is added to their record.
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                      Address <span className="font-normal text-gray-400">(optional)</span>
+                    </label>
+
+                    <input
+                      value={customer.billing_address}
+                      onChange={(e) =>
+                        setCustomer((c) => ({
+                          ...c,
+                          billing_address: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      placeholder="Billing address"
+                      readOnly={!!customer.id}
                     />
                   </div>
 
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                      State (for GST)
+                    </label>
+
+                    {customer.id ? (
+                      <input
+                        value={customer.state || "Not set (same state as shop)"}
+                        readOnly
+                        className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
+                      />
+                    ) : (
+                      <select
+                        value={customer.state || ""}
+                        onChange={(e) =>
+                          setCustomer((c) => ({
+                            ...c,
+                            state: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="">Not set (same state as shop)</option>
+                        {INDIAN_STATES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
-
-                  {showCustomerDropdown && (
-                    <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-20 max-h-60 overflow-y-auto">
-                      {filteredCustomers.length >
-                      0 ? (
-                        filteredCustomers.map(
-                          (c) => (
-                            <button
-                              key={c.id}
-                              onClick={() =>
-                                selectExistingCustomer(
-                                  c
-                                )
-                              }
-                              className="w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-                            >
-                              <p className="text-sm font-medium text-gray-900 dark:text-white">
-                                {c.name}
-                              </p>
-
-                              <p className="text-xs text-gray-500 dark:text-gray-400">
-                                {c.phone ||
-                                  "No phone"}
-                              </p>
-                            </button>
-                          )
-                        )
-                      ) : (
-                        <div className="px-4 py-3 text-sm text-gray-500 dark:text-gray-400">
-                          No customers found
-                        </div>
-                      )}
-
-                      <div className="border-t border-gray-200 dark:border-gray-700 p-2">
-                        <button
-                          onClick={() => {
-                            setShowNewCustomerForm(
-                              true
-                            );
-                            setShowCustomerDropdown(
-                              false
-                            );
-                            setCustomer((c) => ({
-                              ...c,
-                              name: customerSearch,
-                            }));
-                          }}
-                          className="w-full flex items-center gap-2 px-3 py-2 text-sm text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 rounded-lg"
-                        >
-                          <UserPlus className="w-4 h-4" />
-
-                          {customerSearch
-                            ? <>Add &quot;{customerSearch}&quot; as new customer</>
-                            : "Add new customer"}
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
-              )}
+              </div>
             </div>
 
             {/* Line Items */}
