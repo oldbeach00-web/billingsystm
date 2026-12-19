@@ -245,13 +245,67 @@ export function priceLines(
   lines: LineInput[],
   overall: OverallDiscount,
   supplyType: SupplyType = "intra",
-  pricesIncludeGst = false
+  pricesIncludeGst = false,
+  /** sales bills: GST worked out per rate on the total (see spreadGstByRate) */
+  gstPerRate = false
 ): LineAmounts[] {
+  let priced: LineAmounts[];
   if (overall.type === "amount") {
     const shares = allocateDiscount(lines.map(lineNet), overall.value);
-    return lines.map((l, i) => computeLineAmounts(l, 0, supplyType, shares[i], pricesIncludeGst));
+    priced = lines.map((l, i) => computeLineAmounts(l, 0, supplyType, shares[i], pricesIncludeGst));
+  } else {
+    priced = lines.map((l) => computeLineAmounts(l, overall.value, supplyType, undefined, pricesIncludeGst));
   }
-  return lines.map((l) => computeLineAmounts(l, overall.value, supplyType, undefined, pricesIncludeGst));
+  return gstPerRate ? spreadGstByRate(priced, supplyType, pricesIncludeGst) : priced;
+}
+
+/**
+ * Sales bills: the GST for each rate is worked out once on that rate's total
+ * (so many cheap lines don't each round up) and spread back over its lines a
+ * paisa at a time, 2 paise for CGST + SGST so the halves stay equal: larger
+ * lines first, the earlier line on a tie. With GST-inclusive prices only the
+ * split between taxable value and GST moves; each line's total stays the same.
+ * Mirrors private.spread_gst_by_rate() in the database.
+ */
+export function spreadGstByRate(
+  lines: LineAmounts[],
+  supplyType: SupplyType = "intra",
+  pricesIncludeGst = false
+): LineAmounts[] {
+  const out = lines.map((l) => ({ ...l }));
+  if (out.length < 2) return out;
+  const unit = supplyType === "inter" ? 1 : 2; // paise
+  const base = (l: LineAmounts) =>
+    pricesIncludeGst ? toPaise(l.total_amount) : toPaise(l.total_amount) - toPaise(l.tax_amount);
+  const rates = [...new Set(out.map((l) => Number(l.tax_rate) || 0))].filter((r) => r > 0);
+  for (const rate of rates) {
+    const idx = out.map((_, i) => i).filter((i) => (Number(out[i].tax_rate) || 0) === rate);
+    const sumBase = idx.reduce((s, i) => s + base(out[i]), 0) / 100;
+    const current = idx.reduce((s, i) => s + toPaise(out[i].tax_amount), 0);
+    const target = toPaise(lineGst(sumBase, rate, supplyType, pricesIncludeGst).tax);
+    let steps = Math.round((target - current) / unit);
+    const dir = Math.sign(steps);
+    steps = Math.abs(steps);
+    const order = [...idx].sort((a, b) => base(out[b]) - base(out[a]) || a - b);
+    while (steps > 0) {
+      let moved = false;
+      for (const i of order) {
+        if (steps === 0) break;
+        const l = out[i];
+        const tax = toPaise(l.tax_amount);
+        const tot = toPaise(l.total_amount);
+        const next = tax + dir * unit;
+        if ((pricesIncludeGst ? tot : tot - tax) <= 0 || next < 0 || (pricesIncludeGst && next > tot)) continue;
+        l.tax_amount = next / 100;
+        if (pricesIncludeGst) l.taxable_amount = (tot - next) / 100;
+        else l.total_amount = (tot + dir * unit) / 100;
+        steps--;
+        moved = true;
+      }
+      if (!moved) break;
+    }
+  }
+  return out;
 }
 
 export interface InvoiceTotals {
