@@ -576,7 +576,7 @@ export default function NewInvoicePage() {
   const billableLines = lines.filter((l) => l.description.trim());
   const overallDiscount = { type: globalDiscountType, value: globalDiscount };
   // The selling price includes GST: GST is taken out of each line's amount
-  const billablePriced = priceLines(billableLines, overallDiscount, supplyType, NEW_INVOICES_INCLUDE_GST);
+  const billablePriced = priceLines(billableLines, overallDiscount, supplyType, NEW_INVOICES_INCLUDE_GST, true);
   const pricedById = new Map(billableLines.map((l, i) => [l.id, billablePriced[i]]));
 
   const pricedLines: BillLineItem[] = lines.map((l) => {

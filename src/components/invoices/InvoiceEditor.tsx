@@ -317,7 +317,8 @@ function EditorForm({
     tax_rate: l.tax_rate,
   });
   const overallValue = num(overallInput);
-  const priced = priceLines(lines.map(asInput), { type: overallType, value: overallValue }, supply, Boolean(doc.inclusive));
+  // sales bills: GST per rate, as edit_invoice() does; purchase bills keep GST per line
+  const priced = priceLines(lines.map(asInput), { type: overallType, value: overallValue }, supply, Boolean(doc.inclusive), kind === "sales");
   const linesTotal = round2(priced.reduce((s, a) => s + a.total_amount, 0));
   // purchase invoices: round off (±₹0.99) on top of the lines
   const roundOff = kind === "purchase" ? num(roundInput) : 0;

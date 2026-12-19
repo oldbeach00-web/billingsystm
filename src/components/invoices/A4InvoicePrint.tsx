@@ -58,17 +58,42 @@ interface A4InvoicePrintProps {
   onClose: () => void;
 }
 
-// Each item prints as a small "Details | Amount" block of 2–6 rows. Sheets
-// are filled by measured height (screen px at 96 dpi): on A4 the item and
-// item-total rows are ~22.5 px and the detail rows ~16 px; every A5 row is
-// 4.3 mm (16.3 px). The first A4 sheet has a taller header. The last sheet
-// keeps room for the totals, words, notes and signature.
-const A4_BUDGET = {
-  size: (b: BreakdownLine) => 45 + 16 * (b.rows - 2),
-  first: 660,
-  rest: 790,
-  totals: 380,
+// Each item prints as a small "Details | Amount" block. A4 sheets are filled
+// by measured height in the print window (px at 96 dpi; an A4 sheet with
+// 12 mm margins holds 1032 px): each row of a block is ~17.4 px plus 4 px of
+// padding, and a long first line wraps at about 75 characters. Measured on
+// 19 Dec 2026: header 82, bill-to boxes 99, table heading 27, "continued"
+// line 16, page number 14, totals with words and notes 177, terms and
+// signature 60, 12 px between sections. Each sheet keeps ~20 px spare for
+// longer addresses and wrapping.
+const A4_ROW = 17.4;
+const lines = (text: string | null | undefined, perLine: number) =>
+  String(text ?? "")
+    .split("\n")
+    .reduce((n, part) => n + Math.max(1, Math.ceil(part.length / perLine)), 0);
+const a4BlockSize = (b: BreakdownLine) => {
+  const firstLine = `${b.description} · HSN: ${b.hsn_sac ?? ""} · Qty ${b.quantity} ${b.unit} × ₹${b.unit_price.toFixed(2)}`;
+  return A4_ROW * (b.rows + lines(firstLine, 75) - 1) + 4;
 };
+function a4Budget(details: {
+  shopAddress?: string | null;
+  customerAddress?: string | null;
+  notes?: string | null;
+  terms?: string | null;
+}) {
+  // every extra line of the shop's address makes each sheet's header taller
+  const headerExtra = 16 * Math.max(0, lines(details.shopAddress, 55) - 1);
+  const billToExtra = 16 * Math.max(0, lines(details.customerAddress, 50) - 1);
+  // notes beside the totals only grow the block past ~6 lines; terms past 2
+  const notesExtra = details.notes ? 17 * Math.max(0, lines(details.notes, 60) - 6) : 0;
+  const termsExtra = 15 * Math.max(0, lines(details.terms, 70) - 2);
+  return {
+    size: a4BlockSize,
+    first: 726 - headerExtra - billToExtra,
+    rest: 837 - headerExtra,
+    totals: 240 + notesExtra + termsExtra,
+  };
+}
 const A5_BUDGET = {
   // each item also has a quantity × rate line, and a long name takes two lines
   size: (b: BreakdownLine) => a5Rows(b),
@@ -237,14 +262,16 @@ export function A4InvoicePrint({
             .details-grid { width: 100%; margin-bottom: 20px; }
             .box { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 12px; }
             .box-title { font-size: 10px; font-weight: bold; color: #6b7280; text-transform: uppercase; margin-bottom: 6px; }
-            table.items { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+            table.items { width: 100%; border-collapse: collapse; }
             table.items th { background: #4f46e5; color: #ffffff; padding: 6px 6px; white-space: nowrap; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; text-align: left; }
-            table.items td { padding: 4px 6px; border-bottom: 1px solid #e5e7eb; font-size: 11px; }
-            table.items tr:nth-child(even) { background: #f9fafb; }
-            .text-right { text-align: right; }
+            table.items td { padding: 1px 6px; font-size: 11px; }
+            table.items tbody { border-bottom: 1px solid #e5e7eb; }
+            table.items tbody tr:first-child td { padding-top: 4px; }
+            table.items tbody tr:last-child td { padding-bottom: 4px; }
+                        .text-right { text-align: right; }
             .text-center { text-align: center; }
-            .totals-table { width: 320px; margin-left: auto; margin-bottom: 20px; font-size: 12px; }
-            .totals-table td { padding: 4px 8px; }
+            .totals-table { width: 300px; font-size: 11px; }
+            .totals-table td { padding: 2px 8px; }
             .total-row { font-weight: bold; font-size: 14px; border-top: 2px solid #111827; border-bottom: 2px solid #111827; }
             .badge { display: inline-block; padding: 4px 10px; border-radius: 9999px; font-size: 10px; font-weight: bold; text-transform: uppercase; }
             .badge-paid { background: #d1fae5; color: #065f46; }
@@ -320,7 +347,15 @@ export function A4InvoicePrint({
     sl: i + 1,
   }));
   const totals = breakdownTotals(blocks, totalAmt, gstTotal, invoice.supply_type);
-  const pages = paginateBlocks(blocks, A4_BUDGET);
+  const pages = paginateBlocks(
+    blocks,
+    a4Budget({
+      shopAddress: shopDetails.address,
+      customerAddress: invoice.customer?.billing_address,
+      notes: invoice.notes,
+      terms: shopDetails.terms || DEFAULT_SHOP_DETAILS.terms,
+    })
+  );
   const a5Pages = paginateBlocks(blocks, A5_BUDGET);
 
   const logoUrl = /^https:\/\//i.test(shopDetails.logo ?? "") ? shopDetails.logo : "";
@@ -433,11 +468,11 @@ export function A4InvoicePrint({
                 return (
                   <div
                     key={pageIdx}
-                    className="a4-page bg-white text-gray-900 p-8 shadow-xl rounded-lg border border-gray-200 space-y-4 flex flex-col"
+                    className="a4-page bg-white text-gray-900 p-8 shadow-xl rounded-lg border border-gray-200 space-y-3 flex flex-col"
                     style={{ minHeight: "297mm" }}
                   >
                     {/* Header: Shop Details & Title */}
-                    <div className="flex justify-between items-start border-b-2 border-indigo-600 pb-4">
+                    <div className="flex justify-between items-start border-b-2 border-indigo-600 pb-2">
                       <div className="flex gap-3 items-start">
                         {logoUrl && (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -449,11 +484,11 @@ export function A4InvoicePrint({
                           />
                         )}
                         <div>
-                        <h1 className="text-2xl font-black text-indigo-600 tracking-wide uppercase">
+                        <h1 className="text-xl font-black text-indigo-600 tracking-wide uppercase">
                           {shopDetails.name}
                         </h1>
 
-                        <p className="text-xs text-gray-600 mt-1 max-w-sm">
+                        <p className="text-xs text-gray-600 max-w-sm">
                           {shopDetails.address}
                         </p>
 
@@ -477,7 +512,7 @@ export function A4InvoicePrint({
                       </div>
 
                       <div className="text-right">
-                        <h2 className="text-2xl font-bold text-gray-900 tracking-wider">
+                        <h2 className="text-xl font-bold text-gray-900 tracking-wider">
                           {billTitle(isDraft, hasGst, shopDetails.gstin)}
                         </h2>
                         <p
@@ -502,32 +537,23 @@ export function A4InvoicePrint({
                           </p>
                         )}
 
-                        <p className="text-sm font-semibold text-indigo-600 mt-1">
+                        <p className="text-sm font-semibold text-indigo-600">
                           #{invoice.invoice_number}
                         </p>
 
-                        <div className="mt-2 text-xs space-y-0.5 text-gray-600">
-                          <p>
-                            <span className="font-semibold text-gray-800">
-                              Date:
-                            </span>{" "}
-                            {formatDate(invoice.issue_date)}
-                          </p>
-
-                          <p>
-                            <span className="font-semibold text-gray-800">
-                              Due Date:
-                            </span>{" "}
-                            {formatDate(invoice.due_date)}
-                          </p>
-                        </div>
+                        <p className="text-xs text-gray-600">
+                          <span className="font-semibold text-gray-800">Date:</span>{" "}
+                          {formatDate(invoice.issue_date)}
+                          <span className="font-semibold text-gray-800"> · Due:</span>{" "}
+                          {formatDate(invoice.due_date)}
+                        </p>
                       </div>
                     </div>
 
                     {/* Customer & Bill Details (first page only) */}
                     {isFirstPage && (
                     <div className="grid grid-cols-2 gap-4">
-                      <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-xs">
+                      <div className="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-xs">
                         <p className="font-bold text-gray-500 uppercase tracking-wider text-[10px] mb-1">
                           Billed To (Customer)
                         </p>
@@ -561,7 +587,7 @@ export function A4InvoicePrint({
                         )}
                       </div>
 
-                      <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-xs flex flex-col justify-between">
+                      <div className="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-xs flex flex-col justify-between">
                         <div>
                           <p className="font-bold text-gray-500 uppercase tracking-wider text-[10px] mb-1">
                             Invoice Status
@@ -585,12 +611,12 @@ export function A4InvoicePrint({
                           </div>
                         </div>
 
-                        <div className="mt-2 text-right">
+                        <div className="mt-1 text-right">
                           <p className="text-[10px] text-gray-500 uppercase font-semibold">
                             Total Amount
                           </p>
 
-                          <p className="text-lg font-black text-indigo-600">
+                          <p className="text-base font-black text-indigo-600">
                             {formatCurrency(totalAmt)}
                           </p>
                         </div>
@@ -696,8 +722,27 @@ export function A4InvoicePrint({
 
                     {isLastPage && (
                       <>
-                      {/* Totals Summary */}
-                      <div className="flex justify-end pt-2">
+                      {/* Totals Summary, with the amount in words and notes beside it */}
+                      <div className="flex justify-between items-start gap-4 pt-1">
+                        <div className="flex-1 min-w-0 text-xs space-y-2">
+                          <p className="text-gray-800">
+                            <span className="font-semibold">Amount in words: </span>
+                            {amountInWords(totalAmt)}
+                          </p>
+
+                          {invoice.notes && (
+                            <div>
+                              <p className="font-bold text-gray-500 uppercase text-[10px]">
+                                Notes / Instructions
+                              </p>
+
+                              <p className="text-gray-700 whitespace-pre-line">
+                                {invoice.notes}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
                         <table className="totals-table text-xs border border-gray-200 rounded-lg overflow-hidden bg-gray-50">
                           <tbody>
                             <tr>
@@ -806,26 +851,8 @@ export function A4InvoicePrint({
                         </table>
                       </div>
 
-                      {/* Amount in words */}
-                      <p className="text-xs text-gray-800">
-                        <span className="font-semibold">Amount in words: </span>
-                        {amountInWords(totalAmt)}
-                      </p>
-
-                      {invoice.notes && (
-                        <div className="border-t border-gray-200 pt-3 text-xs">
-                          <p className="font-bold text-gray-500 uppercase text-[10px]">
-                            Notes / Instructions
-                          </p>
-
-                          <p className="text-gray-700 mt-0.5">
-                            {invoice.notes}
-                          </p>
-                        </div>
-                      )}
-
                       {/* Footer Signatory & Terms */}
-                      <div className="pt-3 border-t border-gray-200 flex justify-between items-end text-[10px] text-gray-500">
+                      <div className="pt-2 border-t border-gray-200 flex justify-between items-end text-[10px] text-gray-500">
                         <div>
                           <p className="font-bold text-gray-700 mb-1">
                             Terms &amp; Conditions:
@@ -836,14 +863,14 @@ export function A4InvoicePrint({
                               DEFAULT_SHOP_DETAILS.terms}
                           </p>
 
-                          <p className="mt-2 text-indigo-600 font-semibold">
+                          <p className="mt-1 text-indigo-600 font-semibold">
                             {shopDetails.footer ||
                               DEFAULT_SHOP_DETAILS.footer}
                           </p>
                         </div>
 
                         <div className="text-center w-48">
-                          <div className="h-10 border-b border-gray-400 mb-1"></div>
+                          <div className="h-8 border-b border-gray-400 mb-1"></div>
 
                           <p className="font-bold text-gray-800">
                             For {shopDetails.name || "the supplier"}
