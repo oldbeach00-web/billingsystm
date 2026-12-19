@@ -75,8 +75,8 @@ export function settleReturn(total: number, owed: number): { applied: number; re
 export async function returnSettlements(
   kind: ReturnKind,
   ids: string[]
-): Promise<Record<string, { settled: number; total: number; numbers: string[] }>> {
-  const out: Record<string, { settled: number; total: number; numbers: string[] }> = {};
+): Promise<Record<string, { settled: number; total: number; refunded: number; numbers: string[] }>> {
+  const out: Record<string, { settled: number; total: number; refunded: number; numbers: string[] }> = {};
   const unique = [...new Set(ids.filter(Boolean))];
   const { db } = await import("@/lib/db");
   for (let i = 0; i < unique.length; i += 100) {
@@ -85,13 +85,15 @@ export async function returnSettlements(
       from: (t: string) => { select: (c: string) => { in: (col: string, v: string[]) => Promise<{ data: unknown; error: unknown }> } };
     })
       .from(kind === "sales" ? "sales_returns" : "purchase_returns")
-      .select(`${kind === "sales" ? "invoice_id" : "bill_id"}, return_number, total_amount, applied_to_due`)
+      .select(`${kind === "sales" ? "invoice_id" : "bill_id"}, return_number, total_amount, applied_to_due, refund_amount`)
       .in(kind === "sales" ? "invoice_id" : "bill_id", chunk);
     if (error) return out;
-    for (const r of (data ?? []) as { invoice_id?: string; bill_id?: string; return_number: string; total_amount: number; applied_to_due: number }[]) {
+    for (const r of (data ?? []) as { invoice_id?: string; bill_id?: string; return_number: string; total_amount: number; applied_to_due: number; refund_amount?: number | null }[]) {
       const id = (r.invoice_id ?? r.bill_id) as string;
-      const e = out[id] ?? { settled: 0, total: 0, numbers: [] };
+      const e = out[id] ?? { settled: 0, total: 0, refunded: 0, numbers: [] };
       e.settled = round2(e.settled + Number(r.applied_to_due));
+      // money given back to the customer (or by the supplier) for the return
+      e.refunded = round2(e.refunded + Number(r.refund_amount || 0));
       e.total = round2(e.total + Number(r.total_amount));
       e.numbers.push(r.return_number);
       out[id] = e;

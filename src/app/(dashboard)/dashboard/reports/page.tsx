@@ -17,7 +17,7 @@ import {
   ClipboardList,
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
-import { localDateString } from "@/lib/billing";
+import { addDaysIso, firstOfMonthIso, localDateString } from "@/lib/billing";
 
 type ReportTab = "products" | "customers" | "stock" | "low_stock";
 
@@ -136,20 +136,15 @@ export default function ReportsPage() {
   // Date helper thresholds
   // All boundaries are local calendar dates (issue_date is a local date);
   // toISOString() would shift them to the previous day in IST.
-  const now = new Date();
-  const todayStr = localDateString(now);
+  // today in India time, whatever the browser's time zone
+  const todayStr = localDateString();
 
-  const sevenDaysAgo = new Date(now);
   // today and the 6 days before it: 7 days in all
-  sevenDaysAgo.setDate(now.getDate() - 6);
+  const sevenDaysAgoStr = addDaysIso(todayStr, -6);
 
-  const sevenDaysAgoStr = localDateString(sevenDaysAgo);
+  const startOfMonthStr = firstOfMonthIso(todayStr);
 
-  const startOfMonthStr = localDateString(
-    new Date(now.getFullYear(), now.getMonth(), 1)
-  );
-
-  const startOfYearStr = localDateString(new Date(now.getFullYear(), 0, 1));
+  const startOfYearStr = `${todayStr.slice(0, 4)}-01-01`;
 
   // Calculated Sales Aggregates: billed in the period, less goods brought back in the period
   // (the same net figure as the Daily report)

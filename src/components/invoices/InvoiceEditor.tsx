@@ -452,7 +452,8 @@ function EditorForm({
     if (overallType === "amount" && toPaise(overallValue) > toPaise(netBeforeOverall))
       return `Overall discount cannot be more than ${formatCurrency(netBeforeOverall)}.`;
     if (roundErr) return roundErr;
-    if (!(total > 0)) return "The total must be more than ₹0.";
+    // a sales bill may come to ₹0 (e.g. a free item), as a new bill can; purchases must be above ₹0
+    if (kind === "sales" ? !(total >= 0) : !(total > 0)) return kind === "sales" ? "The total can't be below ₹0." : "The total must be more than ₹0.";
     if (kind === "sales" && !dueDate) return "Enter the due date.";
     if (kind === "purchase" && !billDate) return "Enter the invoice date.";
     if (kind === "purchase" && dueDate && dueDate < billDate) return "The due date cannot be before the invoice date.";

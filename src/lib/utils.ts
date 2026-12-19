@@ -27,6 +27,8 @@ export function formatCurrency(
 /**
  * Formats a date string into a readable format.
  */
+const APP_TZ = process.env.NEXT_PUBLIC_APP_TIMEZONE || "Asia/Kolkata";
+
 export function formatDate(
   date: string | Date,
   locale = "en-IN",
@@ -36,7 +38,8 @@ export function formatDate(
     day: "numeric",
   }
 ): string {
-  return new Intl.DateTimeFormat(locale, options).format(new Date(date));
+  // India time unless the caller says otherwise, so a date reads the same in any browser
+  return new Intl.DateTimeFormat(locale, { timeZone: APP_TZ, ...options }).format(new Date(date));
 }
 
 /**

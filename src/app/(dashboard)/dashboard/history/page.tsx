@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { APP_TIME_ZONE } from "@/lib/billing";
 import { inRange, loadAll, modeLabel } from "@/lib/finance";
 import { DateRange, ErrorBanner, Field, Loading, PageHeader, cardClass, inputClass } from "@/components/finance/ui";
 import { useLoad } from "@/components/finance/useLoad";
@@ -133,7 +134,7 @@ const loadPage = async () => {
     if (field === "tax_rate") return `${Number(v)}%`;
     if (typeof v === "boolean") return v ? "Yes" : "No";
     if (field.endsWith("_date")) return formatDate(String(v));
-    if (field === "salary_month") return new Date(String(v)).toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+    if (field === "salary_month") return new Date(String(v)).toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: APP_TIME_ZONE });
     if (field.endsWith("_id")) return names.get(String(v)) ?? "(removed)";
     if (field === "payment_mode") return modeLabel(String(v));
     if (typeof v === "object") return JSON.stringify(v);
@@ -250,7 +251,7 @@ export default function ChangeHistoryPage() {
                 <tr key={r.id}>
                   <td className="px-4 py-3 whitespace-nowrap">
                     {formatDate(r.at)}
-                    <span className="block text-xs text-gray-500">{new Date(r.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>
+                    <span className="block text-xs text-gray-500">{new Date(r.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: APP_TIME_ZONE })}</span>
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">{r.type}</td>
                   <td className="px-4 py-3">{r.item}</td>

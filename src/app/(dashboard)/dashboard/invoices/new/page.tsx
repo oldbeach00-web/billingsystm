@@ -21,6 +21,7 @@ import { asPriceType, PRICE_TYPE_LABEL, productPrice, type PriceType } from "@/l
 import { GstRateInput } from "@/components/GstRateInput";
 import { DiscountInput } from "@/components/DiscountInput";
 import {
+  addDaysIso,
   clampNumber,
   computeInvoiceTotals,
   stateFromGstin,
@@ -209,11 +210,7 @@ export default function NewInvoicePage() {
 
   // Bill state
   const [issueDate, setIssueDate] = useState(() => localDateString());
-  const [dueDate, setDueDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 30);
-    return localDateString(d);
-  });
+  const [dueDate, setDueDate] = useState(() => addDaysIso(localDateString(), 30));
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<BillLineItem[]>([newLineItem()]);
   const [globalDiscount, setGlobalDiscount] = useState(0);
@@ -524,10 +521,7 @@ export default function NewInvoicePage() {
     setGlobalDiscountType("percent");
     setIssueDate(localDateString());
 
-    const d = new Date();
-    d.setDate(d.getDate() + 30);
-
-    setDueDate(localDateString(d));
+    setDueDate(addDaysIso(localDateString(), 30));
     setNotes("");
     setCashInput("0");
     setUpiInput("0");

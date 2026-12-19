@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, History, Loader2 } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
-import { round2, toPaise } from "@/lib/billing";
+import { APP_TIME_ZONE, round2, toPaise } from "@/lib/billing";
 import { db } from "@/lib/db";
 import { fdb, initialAccountId, modeLabel, type FinanceAccount, type PaymentMode } from "@/lib/finance";
 import {
@@ -224,7 +224,7 @@ export function EditPaymentModal({
             <ul className="text-xs text-gray-600 dark:text-gray-300 space-y-1">
               {history.map((h) => (
                 <li key={h.id}>
-                  {formatDate(h.changed_at)}, {new Date(h.changed_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}: {describe(h.old_values)} → {describe(h.new_values)}
+                  {formatDate(h.changed_at)}, {new Date(h.changed_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: APP_TIME_ZONE })}: {describe(h.old_values)} → {describe(h.new_values)}
                   {h.note ? ` — ${h.note}` : ""}
                 </li>
               ))}
