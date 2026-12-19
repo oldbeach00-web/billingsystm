@@ -554,13 +554,17 @@ export async function createDailyReportPdf(report: DailyReport): Promise<jsPDF> 
       { label: "Quantity returned to stock", value: qty(stock.returnedQty) },
       { label: "Stock adjustments (units added or removed)", value: qty(stock.adjustedQty) },
       { label: "Damaged / written off", value: qty(stock.damagedQty) },
+      ...(stock.openingQty > 0 ? [{ label: "Opening stock of new products", value: qty(stock.openingQty) }] : []),
+      ...(stock.returnedToSupplierQty > 0 ? [{ label: "Returned to suppliers", value: qty(stock.returnedToSupplierQty) }] : []),
     ]);
     const typeLabel: Record<string, string> = {
       purchase: "Purchase",
       sale: "Sale",
       adjustment: "Adjustment",
-      return: "Return",
+      return: "Customer return",
       damage: "Damage",
+      opening_stock: "Opening stock",
+      purchase_return: "Returned to supplier",
     };
     w.table({
       head: [["Time", "Product", "Type", right("Change"), right("Before"), right("After"), "Note"]],

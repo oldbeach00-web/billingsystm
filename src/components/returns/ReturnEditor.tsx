@@ -66,7 +66,7 @@ async function load(kind: ReturnKind, id: string): Promise<{ doc: Doc; lines: Re
   if (kind === "sales") {
     const [{ data: inv, error: e1 }, { data: items, error: e2 }, returned] = await Promise.all([
       db.from("invoices").select("invoice_number, status, issue_date, supply_type, total_amount, amount_paid, prices_include_gst, customer:customers(name)").eq("id", id).single(),
-      db.from("invoice_items").select("id, product_id, description, quantity, unit_price, tax_rate, tax_amount, total_amount, product:products(unit_of_measure)").eq("invoice_id", id).order("created_at").order("id"),
+      db.from("invoice_items").select("id, product_id, description, quantity, unit_price, tax_rate, tax_amount, total_amount, product:products(unit_of_measure)").eq("invoice_id", id).order("line_no", { ascending: true, nullsFirst: true }).order("created_at").order("id"),
       returnedLines("sales", id),
     ]);
     if (e1 || e2 || !inv) throw new Error((e1 || e2)?.message || "Could not load the invoice.");

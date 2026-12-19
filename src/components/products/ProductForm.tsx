@@ -151,10 +151,10 @@ export function ProductForm({ initialData }: ProductFormProps) {
     const { data } = await db
       .from("products")
       .select("sku")
-      .like("sku", `${prefix}%`);
+      .ilike("sku", `${prefix}%`);
 
     const numbers = ((data || []) as Array<{ sku: string | null }>)
-      .map((row) => row.sku?.match(new RegExp(`^GROC-${productCode}-(\\d{3})$`))?.[1])
+      .map((row) => row.sku?.match(new RegExp(`^GROC-${productCode}-(\\d{3,})$`, "i"))?.[1])
       .filter(Boolean)
       .map((value) => Number(value));
 
@@ -260,24 +260,35 @@ export function ProductForm({ initialData }: ProductFormProps) {
       apiError = updateError;
     } else {
       const openingStock = Math.max(0, parseFloat(formData.stock_quantity) || 0);
-      const { data: created, error: insertError } = await db
-        .from("products")
-        .insert([{
-          ...payload,
-          stock_quantity: 0,
-          sku: await generateNextSku(getProductCode(formData.name)),
-        }] as never)
-        .select("id")
-        .single();
+      // The next free auto SKU; if someone else takes it at the same moment, try the next one
+      let created: unknown = null;
+      let insertError: { message: string; code?: string } | null = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const res = await db
+          .from("products")
+          .insert([{
+            ...payload,
+            stock_quantity: 0,
+            sku: await generateNextSku(getProductCode(formData.name)),
+          }] as never)
+          .select("id")
+          .single();
+        created = res.data;
+        insertError = res.error;
+        const skuClash = /SKU ".*" is already used|products_sku_norm_key/i.test(insertError?.message ?? "");
+        if (!skuClash) break;
+      }
       // Opening stock goes through adjust_stock so it shows in the stock history
       if (!insertError && openingStock > 0 && created) {
         const { error: stockError } = await db.rpc("adjust_stock", {
           p_product_id: (created as { id: string }).id,
           p_change: openingStock,
-          p_movement_type: "purchase",
+          p_movement_type: "opening_stock",
           p_notes: "Opening stock",
         });
         if (stockError) {
+          // The product exists now: don't let another Save add it a second time
+          savedRef.current = true;
           setError(`Product saved, but its opening stock was not: ${stockError.message}. Add it on the Stock page.`);
           setIsSaving(false);
           return;

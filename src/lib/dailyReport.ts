@@ -353,6 +353,10 @@ export interface DailyReport {
     returnedQty: number;
     adjustedQty: number;
     damagedQty: number;
+    /** new products' opening stock */
+    openingQty: number;
+    /** goods sent back to suppliers (purchase returns) */
+    returnedToSupplierQty: number;
     productsMoved: number;
   };
   profit: {
@@ -809,6 +813,8 @@ export function buildDailyReport(
       returnedQty: qtyOf("return"),
       adjustedQty: qtyOf("adjustment"),
       damagedQty: qtyOf("damage"),
+      openingQty: qtyOf("opening_stock"),
+      returnedToSupplierQty: qtyOf("purchase_return"),
       productsMoved: new Set(src.stockMovements.filter((m) => shopDate(m.created_at, timeZone) === date).map((m) => m.product_id)).size,
     },
     profit: {

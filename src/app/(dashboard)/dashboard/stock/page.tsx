@@ -39,6 +39,17 @@ type FetchDataResult = {
   error: string | null;
 };
 
+/** Stock history labels (the database stores short codes) */
+const MOVEMENT_LABEL: Record<string, string> = {
+  sale: "Sale",
+  purchase: "Purchase",
+  return: "Customer return",
+  adjustment: "Adjustment",
+  damage: "Damage",
+  opening_stock: "Opening stock",
+  purchase_return: "Returned to supplier",
+};
+
 export default function StockPage() {
   const [activeTab, setActiveTab] = useState<Tab>("overview");
 
@@ -529,14 +540,14 @@ export default function StockPage() {
                               "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium uppercase",
                               mov.movement_type === "sale"
                                 ? "bg-blue-100 text-blue-800"
-                                : mov.movement_type === "purchase"
+                                : mov.movement_type === "purchase" || mov.movement_type === "opening_stock"
                                   ? "bg-purple-100 text-purple-800"
                                   : mov.movement_type === "damage"
                                     ? "bg-red-100 text-red-800"
                                     : "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
                             )}
                           >
-                            {mov.movement_type}
+                            {MOVEMENT_LABEL[mov.movement_type] ?? mov.movement_type}
                           </span>
                         </td>
 

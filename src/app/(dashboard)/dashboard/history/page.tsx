@@ -92,6 +92,9 @@ const RECORD_FIELDS: [string, string][] = [
   ["reference", "Reference"],
   ["notes", "Notes"],
   ["value", "Value"],
+  ["tax_rate", "GST %"],
+  ["gst_applicable", "GST on"],
+  ["hsn_sac", "HSN"],
 ];
 
 const FIELD_LABEL: Record<string, string> = {
@@ -127,6 +130,8 @@ const loadPage = async () => {
   const show = (field: string, v: unknown): string => {
     if (v === null || v === undefined || v === "") return "—";
     if (field === "amount") return formatCurrency(Number(v));
+    if (field === "tax_rate") return `${Number(v)}%`;
+    if (typeof v === "boolean") return v ? "Yes" : "No";
     if (field.endsWith("_date")) return formatDate(String(v));
     if (field === "salary_month") return new Date(String(v)).toLocaleDateString("en-IN", { month: "short", year: "numeric" });
     if (field.endsWith("_id")) return names.get(String(v)) ?? "(removed)";
@@ -206,7 +211,7 @@ export default function ChangeHistoryPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Change History" subtitle="Every corrected price or payment, and every deleted or changed expense, salary, transfer or setting: the old value, the new value, who changed it and when" />
+      <PageHeader title="Change History" subtitle="Every corrected price or payment, every product GST or HSN change, and every deleted or changed expense, salary, transfer or setting: the old value, the new value, who changed it and when" />
       <ErrorBanner message={error} />
       <div className={cn(cardClass, "p-4 flex flex-wrap items-end gap-3")}>
         <DateRange from={from} to={to} onChange={(f, t) => { setFrom(f); setTo(t); }} />

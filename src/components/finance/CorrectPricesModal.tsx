@@ -80,7 +80,7 @@ export function CorrectPricesModal({
       if (kind === "sales") {
         const [{ data: inv, error: e1 }, { data: items, error: e2 }] = await Promise.all([
           db.from("invoices").select("total_amount, tax_amount, amount_paid, supply_type, subtotal, discount_amount, overall_discount_type, overall_discount_value, prices_include_gst").eq("id", docId).single(),
-          db.from("invoice_items").select("id, description, quantity, unit_price, discount_type, discount_percentage, discount_amount, tax_rate, tax_amount, total_amount, product:products(unit_of_measure)").eq("invoice_id", docId).order("created_at").order("id"),
+          db.from("invoice_items").select("id, description, quantity, unit_price, discount_type, discount_percentage, discount_amount, tax_rate, tax_amount, total_amount, product:products(unit_of_measure)").eq("invoice_id", docId).order("line_no", { ascending: true, nullsFirst: true }).order("created_at").order("id"),
         ]);
         if (cancelled) return;
         if (e1 || e2 || !inv) return setError((e1 || e2)?.message || "Could not load the invoice.");

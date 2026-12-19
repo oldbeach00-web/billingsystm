@@ -38,6 +38,7 @@ import {
   splitGst,
   supplyTypeFor,
   toPaise,
+  inLineOrder,
 } from "@/lib/billing";
 import { BillPreview } from "@/components/invoices/BillPreview";
 import {
@@ -112,6 +113,7 @@ type DraftInvoiceRow = {
   price_type: string | null;
   customer: Customer | null;
   items: {
+    line_no?: number | null;
     product_id: string | null;
     description: string;
     quantity: number;
@@ -278,7 +280,7 @@ export default function NewInvoicePage() {
       if (fromDraftId) {
         const { data: draftData, error: draftErr } = await db
           .from("invoices")
-          .select("id, invoice_number, status, issue_date, due_date, notes, subtotal, discount_amount, overall_discount_type, overall_discount_value, price_type, customer:customers(*), items:invoice_items(product_id, description, quantity, unit_price, discount_type, discount_percentage, discount_amount, tax_rate)")
+          .select("id, invoice_number, status, issue_date, due_date, notes, subtotal, discount_amount, overall_discount_type, overall_discount_value, price_type, customer:customers(*), items:invoice_items(line_no, product_id, description, quantity, unit_price, discount_type, discount_percentage, discount_amount, tax_rate)")
           .eq("id", fromDraftId)
           .maybeSingle();
         if (cancelled) return;
@@ -304,7 +306,7 @@ export default function NewInvoicePage() {
           }
           setLines(
             draftInv.items.length > 0
-              ? draftInv.items.map((it) =>
+              ? inLineOrder(draftInv.items).map((it) =>
                   computeLine({
                     id: crypto.randomUUID(),
                     product_id: it.product_id,

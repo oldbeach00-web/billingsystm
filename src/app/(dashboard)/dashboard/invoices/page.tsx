@@ -21,6 +21,7 @@ import {
 import { CorrectPricesModal } from "@/components/finance/CorrectPricesModal";
 import Link from "next/link";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { inLineOrder } from "@/lib/billing";
 import { A4InvoicePrint } from "@/components/invoices/A4InvoicePrint";
 import { DatabaseStatusBanner } from "@/components/layout/DatabaseStatusBanner";
 import { WALK_IN_NAME } from "@/lib/walkIn";
@@ -261,7 +262,7 @@ export default function InvoicesPage() {
         customer: Array.isArray(detail.customer)
           ? detail.customer[0]
           : detail.customer ?? undefined,
-        items: (detail.items ?? []).map((item) => ({
+        items: inLineOrder(detail.items ?? []).map((item) => ({
           ...item,
           product: Array.isArray(item.product)
             ? item.product[0]
