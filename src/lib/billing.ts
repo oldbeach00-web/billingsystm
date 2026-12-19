@@ -16,6 +16,22 @@
  * states it is IGST at the full rate.
  */
 
+/**
+ * Bill lines in the order they were entered: numbered lines (line_no, newer
+ * bills) by number, after any older unnumbered lines in the order given.
+ */
+export function inLineOrder<T extends { line_no?: number | null }>(lines: T[]): T[] {
+  return lines
+    .map((l, i) => ({ l, i }))
+    .sort((a, b) => {
+      const x = a.l.line_no ?? null;
+      const y = b.l.line_no ?? null;
+      if (x === null || y === null) return x === y ? a.i - b.i : x === null ? -1 : 1;
+      return x - y || a.i - b.i;
+    })
+    .map((p) => p.l);
+}
+
 /** Rounds to 2 decimals (half away from zero), cancelling float noise first. */
 export function round2(value: number): number {
   const cents = Number((Math.abs(value) * 100).toPrecision(12));
@@ -375,11 +391,16 @@ export function computePaymentStatus(total: number, paid: number): PaymentStatus
 export const APP_TIME_ZONE = process.env.NEXT_PUBLIC_APP_TIMEZONE || "Asia/Kolkata";
 
 /**
- * YYYY-MM-DD for a calendar date — in the browser's local timezone by
- * default, or in `timeZone` when given. Never UTC (toISOString would shift
- * dates before 05:30 IST to the previous day).
+ * YYYY-MM-DD for a calendar date. With no date it is today in the shop's time
+ * zone (APP_TIME_ZONE), whatever the browser's clock is set to; a given date
+ * is read in the browser's local timezone, or in `timeZone` when given. Never
+ * UTC (toISOString would shift dates before 05:30 IST to the previous day).
  */
-export function localDateString(date: Date = new Date(), timeZone?: string): string {
+export function localDateString(date?: Date, timeZone?: string): string {
+  if (!date) {
+    date = new Date();
+    timeZone = timeZone ?? APP_TIME_ZONE;
+  }
   if (timeZone) {
     // en-CA formats as YYYY-MM-DD
     return new Intl.DateTimeFormat("en-CA", {

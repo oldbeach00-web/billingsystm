@@ -12,6 +12,13 @@ import {
   AlertCircle,
 } from "lucide-react";
 
+/** A plain message for a category name that is already taken (any capitals or spaces). */
+function categorySaveError(message: string): string {
+  return /categories_name_norm_key|duplicate key/i.test(message)
+    ? "A category with this name already exists."
+    : message;
+}
+
 export default function CategoriesPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -126,7 +133,7 @@ export default function CategoriesPage() {
         .eq("id", editingCategory.id);
 
       if (error) {
-        setError(error.message);
+        setError(categorySaveError(error.message));
       } else {
         await refreshCategories();
         handleCloseModal();
@@ -160,7 +167,7 @@ export default function CategoriesPage() {
       ]);
 
       if (error) {
-        setError(error.message);
+        setError(categorySaveError(error.message));
       } else {
         await refreshCategories();
         handleCloseModal();
@@ -171,7 +178,17 @@ export default function CategoriesPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm("Are you sure you want to delete this category?")) {
+    // Products in the category stay, but lose their category: say how many first
+    const { count } = await db
+      .from("products")
+      .select("id", { count: "exact", head: true })
+      .eq("category_id", id);
+    const n = count ?? 0;
+    const message =
+      n > 0
+        ? `${n} product${n === 1 ? " is" : "s are"} in this category. They will be kept but left without a category. Delete the category?`
+        : "Delete this category? No products are in it.";
+    if (!window.confirm(message)) {
       return;
     }
 

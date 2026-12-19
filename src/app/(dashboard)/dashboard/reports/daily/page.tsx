@@ -288,6 +288,8 @@ function ReportView({ report }: { report: DailyReport }) {
           <Line label="Returned to stock" value={String(stock.returnedQty)} />
           <Line label="Adjusted" value={String(stock.adjustedQty)} />
           <Line label="Damaged" value={String(stock.damagedQty)} />
+          {stock.openingQty > 0 && <Line label="Opening stock of new products" value={String(stock.openingQty)} />}
+          {stock.returnedToSupplierQty > 0 && <Line label="Returned to suppliers" value={String(stock.returnedToSupplierQty)} />}
         </Section>
         <Section title="Profit & Loss for the Day">
           <Line label="Sales before GST" value={money(profit.salesExGst)} />

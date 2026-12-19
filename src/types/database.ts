@@ -38,7 +38,9 @@ export type StockMovementType =
   | "sale"
   | "adjustment"
   | "return"
-  | "damage";
+  | "damage"
+  | "opening_stock"
+  | "purchase_return";
 export type SettingCategory =
   | "general"
   | "billing"
@@ -170,6 +172,8 @@ export interface Invoice {
 export interface InvoiceItem {
   id: string;
   invoice_id: string;
+  /** order the line was entered in (newer bills; older lines have none) */
+  line_no?: number | null;
   product_id: string | null;
   /** HSN/SAC snapshot taken from the product at the time of sale */
   hsn_sac?: string | null;

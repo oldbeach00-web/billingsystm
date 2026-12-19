@@ -144,6 +144,7 @@ async function loadDoc(kind: Kind, id: string) {
         .from("invoice_items")
         .select("id, product_id, hsn_sac, description, quantity, unit_price, discount_type, discount_percentage, discount_amount, tax_rate, product:products(unit_of_measure)")
         .eq("invoice_id", id)
+        .order("line_no", { ascending: true, nullsFirst: true })
         .order("created_at")
         .order("id"),
     ]);
