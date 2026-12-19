@@ -24,7 +24,7 @@ interface ThermalReceiptProps {
   /** Payments on this invoice; null while they're still loading */
   payments: ReceiptPayment[] | null;
   /** Sales returns against this invoice: part that settled the bill, total, note numbers */
-  returnInfo?: { settled: number; total: number; numbers: string[] };
+  returnInfo?: { settled: number; total: number; refunded?: number; numbers: string[] };
 }
 
 const METHOD_LABELS: Record<string, string> = {
@@ -354,7 +354,8 @@ export function ThermalReceipt({
                 </td>
                 <td className="th-r">{amt(item.unit_price)}</td>
                 <td className="th-r">{discount > 0 ? amt(discount) : "-"}</td>
-                <td className="th-r th-b">{amt(item.total_amount)}</td>
+                {/* Qty × Rate − Disc, so each line adds up (older bills add GST on top in the totals) */}
+                <td className="th-r th-b">{amt(round2((Number(item.quantity) || 0) * (Number(item.unit_price) || 0) - discount))}</td>
               </tr>,
             ];
           })}
@@ -417,6 +418,12 @@ export function ThermalReceipt({
         <div className="th-kv">
           <span>Returned ({returnInfo.numbers.join(", ")})</span>
           <span>{amt(returnInfo.total)}</span>
+        </div>
+      )}
+      {returnInfo && (returnInfo.refunded ?? 0) > 0 && (
+        <div className="th-kv">
+          <span>Refunded to customer</span>
+          <span>{amt(returnInfo.refunded ?? 0)}</span>
         </div>
       )}
       <div className="th-kv">

@@ -191,7 +191,9 @@ export function CorrectPricesModal({
           return setError(`The ₹ discount for "${l.description}" must be between ₹0 and the line amount (${formatCurrency(gross)}).`);
       } else if (!(num(e.disc) >= 0 && num(e.disc) <= 100)) return setError(`Discount for "${l.description}" must be 0–100%.`);
     }
-    if (!(newTotal > 0)) return setError("The corrected total must be more than ₹0.");
+    // a sales bill may come to ₹0, as a new bill can; a purchase bill must stay above ₹0
+    if (kind === "sales" ? !(newTotal >= 0) : !(newTotal > 0))
+      return setError(kind === "sales" ? "The corrected total can't be below ₹0." : "The corrected total must be more than ₹0.");
     if (excess > 0 && kind === "purchase") {
       const p = accountProblem(accounts, refundMode, refundAccount);
       if (p) return setError(p);

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { X, AlertCircle, Loader2 } from "lucide-react";
+import { addDaysIso, firstOfMonthIso, localDateString } from "@/lib/billing";
 import { cn, formatCurrency } from "@/lib/utils";
 import {
   PAYMENT_MODES,
@@ -289,18 +290,17 @@ export function DateRange({
   onChange: (from: string, to: string) => void;
 }) {
   const preset = (kind: "month" | "lastMonth" | "fy" | "all") => {
-    const now = new Date();
-    const iso = (d: Date) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    // today in India time, whatever the browser's time zone
+    const today = localDateString();
     if (kind === "all") return onChange("", "");
-    if (kind === "month") return onChange(iso(new Date(now.getFullYear(), now.getMonth(), 1)), iso(now));
-    if (kind === "lastMonth")
-      return onChange(
-        iso(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
-        iso(new Date(now.getFullYear(), now.getMonth(), 0))
-      );
-    const fyStart = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
-    onChange(iso(new Date(fyStart, 3, 1)), iso(now));
+    if (kind === "month") return onChange(firstOfMonthIso(today), today);
+    if (kind === "lastMonth") {
+      const lastDay = addDaysIso(firstOfMonthIso(today), -1);
+      return onChange(firstOfMonthIso(lastDay), lastDay);
+    }
+    const year = Number(today.slice(0, 4));
+    const fyStart = Number(today.slice(5, 7)) >= 4 ? year : year - 1;
+    onChange(`${fyStart}-04-01`, today);
   };
   return (
     <div className="flex flex-wrap items-end gap-2">

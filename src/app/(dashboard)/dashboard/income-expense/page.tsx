@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { Plus, Pencil, Trash2, Loader2 } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
-import { localDateString, round2 } from "@/lib/billing";
+import { firstOfMonthIso, localDateString, round2 } from "@/lib/billing";
 import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
@@ -76,10 +76,7 @@ export default function IncomeExpensePage() {
   });
   const { entries, accounts } = data;
 
-  const [from, setFrom] = useState(() => {
-    const d = new Date();
-    return localDateString(new Date(d.getFullYear(), d.getMonth(), 1));
-  });
+  const [from, setFrom] = useState(() => firstOfMonthIso(localDateString()));
   const [to, setTo] = useState(() => localDateString());
   const [typeFilter, setTypeFilter] = useState<"all" | EntryType>("all");
   const [modeFilter, setModeFilter] = useState<"all" | PaymentMode>("all");
@@ -144,7 +141,7 @@ export default function IncomeExpensePage() {
     if (!form) return;
     const amount = round2(parseFloat(form.amount));
     if (!(amount > 0)) return setFormError("Enter an amount greater than 0.");
-    if (!form.category.trim()) return setFormError("Choose or type a category.");
+    if (!form.category.trim()) return setFormError(form.entry_type === "income" ? "Choose a category." : "Choose or type a category.");
     const problem = accountProblem(accounts, form.payment_mode, form.account_id);
     if (problem) return setFormError(problem);
     if (editing && !confirmPriceChanges([{ label: "Amount", before: editing.amount, after: amount }])) return;
@@ -311,6 +308,24 @@ export default function IncomeExpensePage() {
               </Field>
             </div>
             <Field label="Category">
+              {form.entry_type === "income" ? (
+                // income is picked from a fixed list, so reports group it cleanly
+                <select
+                  required
+                  value={form.category}
+                  onChange={(e) => setForm({ ...form, category: e.target.value })}
+                  className={inputClass}
+                >
+                  <option value="">Choose a category</option>
+                  {INCOME_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                  {form.category && !(INCOME_CATEGORIES as readonly string[]).includes(form.category) && (
+                    // an older entry typed by hand keeps its category until it's changed
+                    <option value={form.category}>{form.category}</option>
+                  )}
+                </select>
+              ) : (
               <input
                 list="finance-categories"
                 required
@@ -319,8 +334,9 @@ export default function IncomeExpensePage() {
                 className={inputClass}
                 placeholder="Choose or type a category"
               />
+              )}
               <datalist id="finance-categories">
-                {(form.entry_type === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((c) => (
+                {EXPENSE_CATEGORIES.map((c) => (
                   <option key={c} value={c} />
                 ))}
               </datalist>

@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { db } from "@/lib/db";
 import { X, Printer } from "lucide-react";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
-import { amountInWords, billTitle } from "@/lib/billing";
+import { amountInWords, billTitle, gstSummary, splitGst } from "@/lib/billing";
 import {
   breakdownLine,
   breakdownTotals,
@@ -80,12 +80,22 @@ function a4Budget(details: {
   customerAddress?: string | null;
   notes?: string | null;
   terms?: string | null;
+  /** rows of the GST summary printed beside the totals */
+  summaryRows?: number;
+  /** extra rows in the totals table (returned, refunded) */
+  extraTotalsRows?: number;
 }) {
   // every extra line of the shop's address makes each sheet's header taller
   const headerExtra = 16 * Math.max(0, lines(details.shopAddress, 55) - 1);
   const billToExtra = 16 * Math.max(0, lines(details.customerAddress, 50) - 1);
-  // notes beside the totals only grow the block past ~6 lines; terms past 2
-  const notesExtra = details.notes ? 17 * Math.max(0, lines(details.notes, 60) - 6) : 0;
+  // words, notes and the GST summary sit beside the totals table (~177 px, ~19 px a
+  // row more for each extra row); only what goes past it makes the block taller
+  const summaryRows = details.summaryRows ?? 0;
+  const leftColumn =
+    34 +
+    (details.notes ? 8 + 15 + 17 * lines(details.notes, 60) : 0) +
+    (summaryRows > 0 ? 8 + 17 * (summaryRows + 1) : 0);
+  const notesExtra = Math.max(0, leftColumn - 177 - 19 * (details.extraTotalsRows ?? 0)) + 19 * (details.extraTotalsRows ?? 0);
   const termsExtra = 15 * Math.max(0, lines(details.terms, 70) - 2);
   return {
     size: a4BlockSize,
@@ -153,7 +163,7 @@ export function A4InvoicePrint({
   };
 
   // Sales returns (credit notes) against this invoice
-  const [returnInfo, setReturnInfo] = useState<{ settled: number; total: number; numbers: string[] } | null>(null);
+  const [returnInfo, setReturnInfo] = useState<{ settled: number; total: number; refunded: number; numbers: string[] } | null>(null);
   useEffect(() => {
     let cancelled = false;
     returnSettlements("sales", [invoice.id]).then((r) => {
@@ -272,6 +282,9 @@ export function A4InvoicePrint({
             .text-center { text-align: center; }
             .totals-table { width: 300px; font-size: 11px; }
             .totals-table td { padding: 2px 8px; }
+            table.gst-sum { border-collapse: collapse; font-size: 10px; }
+            table.gst-sum th, table.gst-sum td { padding: 1px 6px; border: 1px solid #e5e7eb; text-align: right; }
+            table.gst-sum th:first-child, table.gst-sum td:first-child { text-align: left; }
             .total-row { font-weight: bold; font-size: 14px; border-top: 2px solid #111827; border-bottom: 2px solid #111827; }
             .badge { display: inline-block; padding: 4px 10px; border-radius: 9999px; font-size: 10px; font-weight: bold; text-transform: uppercase; }
             .badge-paid { background: #d1fae5; color: #065f46; }
@@ -347,6 +360,9 @@ export function A4InvoicePrint({
     sl: i + 1,
   }));
   const totals = breakdownTotals(blocks, totalAmt, gstTotal, invoice.supply_type);
+  // GST and HSN summary for GST bills, beside the totals
+  const gstRows = hasGst ? gstSummary(blocks) : [];
+  const inter = invoice.supply_type === "inter";
   const pages = paginateBlocks(
     blocks,
     a4Budget({
@@ -354,9 +370,17 @@ export function A4InvoicePrint({
       customerAddress: invoice.customer?.billing_address,
       notes: invoice.notes,
       terms: shopDetails.terms || DEFAULT_SHOP_DETAILS.terms,
+      summaryRows: gstRows.length,
+      extraTotalsRows: (returnInfo && returnInfo.total > 0 ? 1 : 0) + (returnInfo && returnInfo.refunded > 0 ? 1 : 0),
     })
   );
-  const a5Pages = paginateBlocks(blocks, A5_BUDGET);
+  // A5: returned/refunded rows add to the totals; the GST summary beside them only
+  // when it is taller than the totals table (~7 rows; summary rows are ~0.8 of a row)
+  const a5ExtraRows = (returnInfo && returnInfo.total > 0 ? 1 : 0) + (returnInfo && returnInfo.refunded > 0 ? 1 : 0);
+  const a5Pages = paginateBlocks(blocks, {
+    ...A5_BUDGET,
+    totals: A5_BUDGET.totals + a5ExtraRows + Math.max(0, Math.ceil((gstRows.length + 1) * 0.8) - 7 - a5ExtraRows),
+  });
 
   const logoUrl = /^https:\/\//i.test(shopDetails.logo ?? "") ? shopDetails.logo : "";
 
@@ -741,6 +765,32 @@ export function A4InvoicePrint({
                               </p>
                             </div>
                           )}
+
+                          {gstRows.length > 0 && (
+                            <table className="gst-sum" data-gst-summary>
+                              <thead>
+                                <tr>
+                                  <th>HSN/SAC</th>
+                                  <th>GST %</th>
+                                  <th>Taxable</th>
+                                  {inter ? <th>IGST</th> : (<><th>CGST</th><th>SGST</th></>)}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {gstRows.map((r) => {
+                                  const s = splitGst(r.tax, inter ? "inter" : "intra");
+                                  return (
+                                    <tr key={`${r.rate}-${r.hsn}`}>
+                                      <td>{r.hsn}</td>
+                                      <td>{r.rate}%</td>
+                                      <td>{formatCurrency(r.taxable)}</td>
+                                      {inter ? <td>{formatCurrency(s.igst)}</td> : (<><td>{formatCurrency(s.cgst)}</td><td>{formatCurrency(s.sgst)}</td></>)}
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          )}
                         </div>
 
                         <table className="totals-table text-xs border border-gray-200 rounded-lg overflow-hidden bg-gray-50">
@@ -824,6 +874,15 @@ export function A4InvoicePrint({
                                 </td>
                                 <td className="text-right font-bold">
                                   {formatCurrency(returnInfo.total)}
+                                </td>
+                              </tr>
+                            )}
+
+                            {returnInfo && returnInfo.refunded > 0 && (
+                              <tr className="text-rose-700">
+                                <td className="font-semibold">Refunded to customer:</td>
+                                <td className="text-right font-bold">
+                                  {formatCurrency(returnInfo.refunded)}
                                 </td>
                               </tr>
                             )}

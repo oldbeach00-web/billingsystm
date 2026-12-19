@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Eye, Plus } from "lucide-react";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { returnSettlements } from "@/lib/returns";
-import { localDateString, round2 } from "@/lib/billing";
+import { firstOfMonthIso, localDateString, round2 } from "@/lib/billing";
 import { inRange, loadAll, type Supplier, type SupplierBill } from "@/lib/finance";
 import {
   BillStatusBadge,
@@ -41,10 +41,7 @@ export default function PurchaseInvoicesPage() {
     itemCount: new Map<string, number>(),
     returned: {} as Awaited<ReturnType<typeof returnSettlements>>,
   });
-  const [from, setFrom] = useState(() => {
-    const d = new Date();
-    return localDateString(new Date(d.getFullYear(), d.getMonth(), 1));
-  });
+  const [from, setFrom] = useState(() => firstOfMonthIso(localDateString()));
   const [to, setTo] = useState(() => localDateString());
   const [supplierId, setSupplierId] = useState("");
   const [status, setStatus] = useState("");

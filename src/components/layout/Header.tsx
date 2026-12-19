@@ -13,6 +13,7 @@ import {
   Check,
 } from "lucide-react";
 import { cn, getInitials } from "@/lib/utils";
+import { APP_TIME_ZONE } from "@/lib/billing";
 import type { UserProfile, Notification } from "@/types/database";
 import {
   getNotifications,
@@ -280,7 +281,7 @@ export function Header({
                             <p className="text-[10px] text-gray-400 dark:text-gray-500 mt-1">
                               {new Date(
                                 notification.created_at
-                              ).toLocaleString()}
+                              ).toLocaleString("en-IN", { timeZone: APP_TIME_ZONE })}
                             </p>
                           </div>
                         </div>

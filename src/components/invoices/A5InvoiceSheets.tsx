@@ -1,5 +1,5 @@
 import { formatDate } from "@/lib/utils";
-import { amountInWords, billTitle } from "@/lib/billing";
+import { amountInWords, billTitle, gstSummary, splitGst } from "@/lib/billing";
 import { gstRateText, type BreakdownTotals } from "@/lib/invoiceBreakdown";
 import type { Customer, Invoice } from "@/types/database";
 import type { PrintBlock, ShopDetails } from "@/components/invoices/A4InvoicePrint";
@@ -13,7 +13,7 @@ interface A5InvoiceSheetsProps {
   /** prices include GST (bills from 2026-12-19) */
   inclusive: boolean;
   /** Sales returns against this invoice: part that settled the bill, total, note numbers */
-  returnInfo?: { settled: number; total: number; numbers: string[] };
+  returnInfo?: { settled: number; total: number; refunded?: number; numbers: string[] };
 }
 
 // Plain amounts like the shop's printed estimates ("425.00"), no ₹ sign
@@ -61,9 +61,14 @@ table.a5-items tr.a5-itot td { font-weight: 700; }
 .a5-c { text-align: center; }
 .a5-spacer { flex: 1; }
 .a5-cont { text-align: right; font-style: italic; color: #444; padding-top: 1mm; }
-.a5-totals { border-top: 0.3mm solid #111; padding-top: 1mm; }
+.a5-totals { border-top: 0.3mm solid #111; padding-top: 1mm; display: flex; justify-content: space-between; align-items: flex-start; gap: 3mm; }
 .a5-totals table { margin-left: auto; border-collapse: collapse; }
 .a5-totals td { padding: 0.4mm 0 0.4mm 4mm; text-align: right; }
+table.a5-gst { margin-left: 0; font-size: 6.5pt; border-collapse: collapse; }
+table.a5-gst th, table.a5-gst td { padding: 0.2mm 1mm; text-align: right; border-bottom: 0.2mm solid #bbb; font-weight: 400; }
+table.a5-gst th { font-weight: 700; border-bottom: 0.3mm solid #111; }
+table.a5-gst th:first-child, table.a5-gst td:first-child { text-align: left; }
+.a5-line1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .a5-bill td { font-size: 11pt; font-weight: 700; padding-top: 1.5mm; border-top: 0.3mm solid #111; }
 .a5-words { margin-top: 1.5mm; font-size: 7.5pt; }
 .a5-foot { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 2mm; font-size: 7.5pt; }
@@ -107,6 +112,8 @@ export function A5InvoiceSheets({
     : Number(invoice.amount_due ?? Math.max(0, totalAmt - paidAmt));
   const hasGst = totals.gst > 0;
   const inter = invoice.supply_type === "inter";
+  // GST and HSN summary for GST bills, beside the totals
+  const gstRows = hasGst ? gstSummary(pages.flat()) : [];
 
   return (
     <div className="a5-sheets">
@@ -157,12 +164,17 @@ export function A5InvoiceSheets({
               </div>
               <div className="a5-muted">
                 Phone : {invoice.customer?.phone || ""}
+                {invoice.customer?.gstin ? ` · GSTIN : ${invoice.customer.gstin}` : ""}
               </div>
-              {invoice.customer?.gstin && (
-                <div className="a5-muted">GSTIN : {invoice.customer.gstin}</div>
-              )}
-              {hasGst && invoice.place_of_supply && (
-                <div className="a5-muted">Place of supply : {invoice.place_of_supply}</div>
+              {(invoice.customer?.billing_address || (hasGst && invoice.place_of_supply)) && (
+                <div className="a5-muted a5-line1">
+                  {[
+                    invoice.customer?.billing_address,
+                    hasGst && invoice.place_of_supply && `Place of supply : ${invoice.place_of_supply}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
               )}
               {(isDraft || isCancelled) && (
                 <div className="a5-tag">
@@ -252,6 +264,33 @@ export function A5InvoiceSheets({
             ) : (
               <>
                 <div className="a5-totals">
+                  {gstRows.length > 0 ? (
+                    <table className="a5-gst" data-gst-summary>
+                      <thead>
+                        <tr>
+                          <th>HSN</th>
+                          <th>GST%</th>
+                          <th>Taxable</th>
+                          {inter ? <th>IGST</th> : (<><th>CGST</th><th>SGST</th></>)}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {gstRows.map((r) => {
+                          const s = splitGst(r.tax, inter ? "inter" : "intra");
+                          return (
+                            <tr key={`${r.rate}-${r.hsn}`}>
+                              <td>{r.hsn}</td>
+                              <td>{r.rate}</td>
+                              <td>{amt(r.taxable)}</td>
+                              {inter ? <td>{amt(s.igst)}</td> : (<><td>{amt(s.cgst)}</td><td>{amt(s.sgst)}</td></>)}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <span />
+                  )}
                   <table>
                     <tbody>
                       <tr>
@@ -296,6 +335,12 @@ export function A5InvoiceSheets({
                         <tr>
                           <td>Returned ({returnInfo.numbers.join(", ")}) :</td>
                           <td>{amt(returnInfo.total)}</td>
+                        </tr>
+                      )}
+                      {returnInfo && (returnInfo.refunded ?? 0) > 0 && (
+                        <tr>
+                          <td>Refunded to customer :</td>
+                          <td>{amt(returnInfo.refunded ?? 0)}</td>
                         </tr>
                       )}
                       {(paidAmt > 0 || balanceAmt > 0) && (

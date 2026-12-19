@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { cn, formatCurrency } from "@/lib/utils";
-import { localDateString, round2 } from "@/lib/billing";
+import { firstOfMonthIso, localDateString, round2 } from "@/lib/billing";
 import {
   PAYMENT_MODES,
   computeProfitAndLoss,
@@ -207,10 +207,7 @@ export default function ProfitLossPage() {
     returnLines: [] as ReturnLine[],
   });
 
-  const [from, setFrom] = useState(() => {
-    const d = new Date();
-    return localDateString(new Date(d.getFullYear(), d.getMonth(), 1));
-  });
+  const [from, setFrom] = useState(() => firstOfMonthIso(localDateString()));
   const [to, setTo] = useState(() => localDateString());
   const [mode, setMode] = useState<"all" | PaymentMode>("all");
 

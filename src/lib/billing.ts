@@ -414,6 +414,34 @@ export function gstByRate(
   return [...map.values()].sort((a, b) => a.rate - b.rate);
 }
 
+export interface GstSummaryRow {
+  hsn: string;
+  rate: number;
+  taxable: number;
+  tax: number;
+}
+
+/**
+ * GST summary for a printed bill: taxable value and GST for each HSN/SAC code
+ * and rate (0% rows too, so the taxable column adds up to the bill's taxable
+ * value). Sorted by rate, then HSN; lines without an HSN show "-".
+ */
+export function gstSummary(
+  lines: { hsn_sac?: string | null; tax_rate: number; taxable: number; tax: number }[]
+): GstSummaryRow[] {
+  const map = new Map<string, GstSummaryRow>();
+  for (const l of lines) {
+    const hsn = (l.hsn_sac || "").trim() || "-";
+    const rate = Number(l.tax_rate) || 0;
+    const key = `${rate}|${hsn}`;
+    const row = map.get(key) ?? { hsn, rate, taxable: 0, tax: 0 };
+    row.taxable = round2(row.taxable + Number(l.taxable));
+    row.tax = round2(row.tax + Number(l.tax));
+    map.set(key, row);
+  }
+  return [...map.values()].sort((a, b) => a.rate - b.rate || a.hsn.localeCompare(b.hsn));
+}
+
 /** Indian states and union territories, for the shop and customer state pickers. */
 export const INDIAN_STATES = [
   "Andaman and Nicobar Islands", "Andhra Pradesh", "Arunachal Pradesh", "Assam",
@@ -463,6 +491,17 @@ export const APP_TIME_ZONE = process.env.NEXT_PUBLIC_APP_TIMEZONE || "Asia/Kolka
  * is read in the browser's local timezone, or in `timeZone` when given. Never
  * UTC (toISOString would shift dates before 05:30 IST to the previous day).
  */
+/** A YYYY-MM-DD date moved by whole days (calendar maths, the same in every time zone). */
+export function addDaysIso(date: string, days: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** The first day of the month of a YYYY-MM-DD date. */
+export function firstOfMonthIso(date: string): string {
+  return `${date.slice(0, 8)}01`;
+}
+
 export function localDateString(date?: Date, timeZone?: string): string {
   if (!date) {
     date = new Date();
