@@ -140,7 +140,8 @@ export default function ReportsPage() {
   const todayStr = localDateString(now);
 
   const sevenDaysAgo = new Date(now);
-  sevenDaysAgo.setDate(now.getDate() - 7);
+  // today and the 6 days before it: 7 days in all
+  sevenDaysAgo.setDate(now.getDate() - 6);
 
   const sevenDaysAgoStr = localDateString(sevenDaysAgo);
 

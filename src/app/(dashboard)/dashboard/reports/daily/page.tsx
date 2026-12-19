@@ -281,7 +281,7 @@ function ReportView({ report }: { report: DailyReport }) {
       </Section>
 
       <div className="grid lg:grid-cols-2 gap-6">
-        <Section title="F. Stock Movements">
+        <Section title="F. Stock Movements (by the time they were entered)">
           <Line label="Products with stock changes" value={String(stock.productsMoved)} />
           <Line label="Quantity received (purchases)" value={String(stock.purchasedQty)} />
           <Line label="Quantity sold" value={String(stock.soldQty)} />

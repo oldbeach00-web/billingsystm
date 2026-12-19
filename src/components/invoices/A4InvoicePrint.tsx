@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { db } from "@/lib/db";
 import { X, Printer } from "lucide-react";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
-import { amountInWords } from "@/lib/billing";
+import { amountInWords, billTitle } from "@/lib/billing";
 import {
   breakdownLine,
   breakdownTotals,
@@ -468,7 +468,7 @@ export function A4InvoicePrint({
                           </p>
                         )}
 
-                        {hasGst && shopDetails.gstin && (
+                        {shopDetails.gstin && (
                           <p className="text-xs font-semibold text-gray-700">
                             GSTIN: {shopDetails.gstin}
                           </p>
@@ -478,7 +478,7 @@ export function A4InvoicePrint({
 
                       <div className="text-right">
                         <h2 className="text-2xl font-bold text-gray-900 tracking-wider">
-                          {isDraft ? "DRAFT" : hasGst ? "TAX INVOICE" : "INVOICE"}
+                          {billTitle(isDraft, hasGst, shopDetails.gstin)}
                         </h2>
                         <p
                           data-bill-type

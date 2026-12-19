@@ -1,5 +1,5 @@
 import { formatDate } from "@/lib/utils";
-import { amountInWords } from "@/lib/billing";
+import { amountInWords, billTitle } from "@/lib/billing";
 import { gstRateText, type BreakdownTotals } from "@/lib/invoiceBreakdown";
 import type { Customer, Invoice } from "@/types/database";
 import type { PrintBlock, ShopDetails } from "@/components/invoices/A4InvoicePrint";
@@ -126,13 +126,13 @@ export function A5InvoiceSheets({
                 {shopDetails.phone && (
                   <div className="a5-muted">Phone: {shopDetails.phone}</div>
                 )}
-                {hasGst && shopDetails.gstin && (
+                {shopDetails.gstin && (
                   <div className="a5-muted">GSTIN: {shopDetails.gstin}</div>
                 )}
               </div>
 
               <div>
-                <div className="a5-title">{isDraft ? "DRAFT" : hasGst ? "TAX INVOICE" : "INVOICE"}</div>
+                <div className="a5-title">{billTitle(isDraft, hasGst, shopDetails.gstin)}</div>
                 <div className="a5-muted" style={{ textAlign: "right", fontWeight: 700, textTransform: "uppercase" }} data-bill-type>
                   {invoice.price_type === "wholesale" ? "Wholesale" : "Retail"} bill
                 </div>
@@ -160,6 +160,9 @@ export function A5InvoiceSheets({
               </div>
               {invoice.customer?.gstin && (
                 <div className="a5-muted">GSTIN : {invoice.customer.gstin}</div>
+              )}
+              {hasGst && invoice.place_of_supply && (
+                <div className="a5-muted">Place of supply : {invoice.place_of_supply}</div>
               )}
               {(isDraft || isCancelled) && (
                 <div className="a5-tag">

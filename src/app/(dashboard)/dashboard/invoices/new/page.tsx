@@ -1882,6 +1882,19 @@ export default function NewInvoicePage() {
                                 {PRICE_TYPE_LABEL[priceType]} {formatCurrency(Number(productPrice(line.product, priceType) ?? line.product.unit_price))} ↺
                               </button>
                             )}
+                          {/* Selling below cost is allowed but shown, so it isn't missed */}
+                          {line.product &&
+                            Number(line.product.cost_price) > 0 &&
+                            Number(line.quantity) > 0 &&
+                            (Number(line.quantity) * Number(line.unit_price) - Number(line.discount_amount || 0)) / Number(line.quantity) <
+                              Number(line.product.cost_price) && (
+                              <span
+                                className="mt-0.5 block text-right text-[10px] text-red-600 dark:text-red-400"
+                                data-testid="below-cost"
+                              >
+                                Below cost {formatCurrency(Number(line.product.cost_price))}
+                              </span>
+                            )}
                         </td>
 
                         <td className="py-2 px-1">
