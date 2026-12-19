@@ -55,6 +55,13 @@ async function customerReturnsBy(customerIds: string[]): Promise<Record<string, 
   return out;
 }
 
+/** Plain words for a wholesale customer that is already saved (same GSTIN, or same name and phone). */
+function customerSaveError(message: string): string {
+  if (/customers_gstin_unique/.test(message)) return "Another customer already has this GSTIN.";
+  if (/customers_wholesale_unique/.test(message)) return "Another Wholesale customer already has this name and phone number.";
+  return message;
+}
+
 export default function CustomersPage() {
   
   const [customers, setCustomers] = useState<CustomerWithTotals[]>([]);
@@ -329,7 +336,7 @@ export default function CustomersPage() {
         .eq("id", editingCustomer.id);
 
       if (updateErr) {
-        setModalError(updateErr.message);
+        setModalError(customerSaveError(updateErr.message));
         setIsSaving(false);
       } else {
         setIsModalOpen(false);
@@ -339,7 +346,7 @@ export default function CustomersPage() {
       const { error: insertErr } = await (db.from("customers") as { update: (data: unknown) => { eq: (k: string, v: string) => Promise<{error: {message: string} | null}> }, insert: (data: unknown[]) => Promise<{error: {message: string} | null}>, select: (s: string) => { eq: (k: string, v: string) => { single: () => Promise<{data: unknown, error: {message: string} | null}> } } }).insert([insertPayload]);
 
       if (insertErr) {
-        setModalError(insertErr.message);
+        setModalError(customerSaveError(insertErr.message));
         setIsSaving(false);
       } else {
         setIsModalOpen(false);

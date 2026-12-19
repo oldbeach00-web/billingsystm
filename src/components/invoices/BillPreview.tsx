@@ -130,7 +130,7 @@ export function BillPreview({
             <div className="flex justify-between items-start">
               <div>
                 <div className="flex items-center gap-3">
-                  <h1 className="text-2xl font-bold text-gray-900">INVOICE</h1>
+                  <h1 className="text-2xl font-bold text-gray-900">PREVIEW – NOT A BILL</h1>
                   <span
                     className={cn(
                       "px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider",

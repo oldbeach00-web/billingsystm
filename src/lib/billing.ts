@@ -32,6 +32,17 @@ export function inLineOrder<T extends { line_no?: number | null }>(lines: T[]): 
     .map((p) => p.l);
 }
 
+/**
+ * Printed title of a customer bill. A GST-registered shop (GSTIN in Settings)
+ * prints "TAX INVOICE" when the bill charges GST and "BILL OF SUPPLY" when
+ * nothing on it is taxed; a shop without a GSTIN prints "INVOICE".
+ */
+export function billTitle(isDraft: boolean, hasGst: boolean, shopGstin: string | null | undefined): string {
+  if (isDraft) return "DRAFT";
+  if (hasGst) return "TAX INVOICE";
+  return shopGstin && shopGstin.trim() ? "BILL OF SUPPLY" : "INVOICE";
+}
+
 /** Rounds to 2 decimals (half away from zero), cancelling float noise first. */
 export function round2(value: number): number {
   const cents = Number((Math.abs(value) * 100).toPrecision(12));
@@ -333,12 +344,14 @@ export interface GstRateRow {
 
 /** Taxable value and GST per rate, for the GST summary on an invoice. */
 export function gstByRate(
-  lines: { tax_rate: number; tax_amount: number; taxable_amount: number }[]
+  lines: { tax_rate: number; tax_amount: number; taxable_amount: number }[],
+  /** also list 0% lines, so the taxable column adds up to the bill's taxable value */
+  includeZero = false
 ): GstRateRow[] {
   const map = new Map<number, GstRateRow>();
   for (const l of lines) {
     const rate = Number(l.tax_rate) || 0;
-    if (rate <= 0) continue;
+    if (rate <= 0 && !includeZero) continue;
     const row = map.get(rate) ?? { rate, taxable_amount: 0, tax_amount: 0 };
     row.taxable_amount = round2(row.taxable_amount + Number(l.taxable_amount));
     row.tax_amount = round2(row.tax_amount + Number(l.tax_amount));

@@ -57,11 +57,14 @@ export default function PaymentsPage() {
   const [editPayment, setEditPayment] = useState<EditablePayment | null>(null);
 
   const fetchData = useCallback(async (): Promise<FetchDataResult> => {
-    const { data: pymts, error: pErr } = await db
-      .from("payments")
-      .select("*, invoice:invoices(*, customer:customers(*))")
-      .order("created_at", { ascending: false })
-      .limit(500);
+    // Every payment, not only the latest 500
+    const { data: pymts, error: pErr } = await fetchAllRows(() =>
+      db
+        .from("payments")
+        .select("*, invoice:invoices(*, customer:customers(*))")
+        .order("created_at", { ascending: false })
+        .order("id")
+    );
 
     // Every open invoice, so older ones can still be picked for a payment
     const { data: invs, error: iErr } = await fetchAllRows(() =>

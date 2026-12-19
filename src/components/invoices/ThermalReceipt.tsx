@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { formatDate } from "@/lib/utils";
-import { amountInWords, gstByRate, round2, splitGst } from "@/lib/billing";
+import { amountInWords, billTitle, gstByRate, round2, splitGst } from "@/lib/billing";
 import type { Customer, Invoice, InvoiceItem, PaymentMethod, Product } from "@/types/database";
 import type { ShopDetails } from "@/components/invoices/A4InvoicePrint";
 import { breakdownLine } from "@/lib/invoiceBreakdown";
@@ -241,7 +241,8 @@ export function ThermalReceipt({
           tax_rate: Number(it.tax_rate) || 0,
           tax_amount: Number(it.tax_amount) || 0,
           taxable_amount: round2(Number(it.total_amount) - Number(it.tax_amount || 0)),
-        }))
+        })),
+        true
       )
     : [];
 
@@ -263,10 +264,10 @@ export function ThermalReceipt({
         {shopDetails.address && <div className="th-small th-pre">{shopDetails.address}</div>}
         {shopDetails.phone && <div className="th-small">Ph: {shopDetails.phone}</div>}
         {shopDetails.email && <div className="th-small">{shopDetails.email}</div>}
-        {hasGst && shopDetails.gstin && (
+        {shopDetails.gstin && (
           <div className="th-small th-b">GSTIN: {shopDetails.gstin}</div>
         )}
-        <div className="th-title">{isDraft ? "DRAFT" : hasGst ? "TAX INVOICE" : "INVOICE"}</div>
+        <div className="th-title">{billTitle(isDraft, hasGst, shopDetails.gstin)}</div>
         <div className="th-small th-b" data-bill-type>
           {invoice.price_type === "wholesale" ? "WHOLESALE" : "RETAIL"} BILL
         </div>

@@ -251,10 +251,10 @@ export default function InvestmentsPage() {
           hint={summary.refunds_received > 0 ? `Refunds received ${formatCurrency(summary.refunds_received)} are added back` : "Supplier payments, expenses and salaries paid"}
         />
         <StatCard
-          label="Available investment balance"
+          label="Investment left after all spending"
           value={summary.available_balance}
           tone={summary.available_balance < 0 ? "bad" : "good"}
-          hint={summary.available_balance < 0 ? `Over-spent by ${formatCurrency(-summary.available_balance)}` : "Total investment − amount spent + refunds"}
+          hint={summary.available_balance < 0 ? `All spending (from investment or sales) is ${formatCurrency(-summary.available_balance)} more than invested` : "Total investment − all spending (from any money) + refunds"}
         />
       </div>
 
@@ -275,7 +275,7 @@ export default function InvestmentsPage() {
               </div>
             ))}
             <div className={cn("flex justify-between py-1 font-semibold border-t border-gray-200 dark:border-gray-700", summary.available_balance < 0 ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400")}>
-              <span>= Available investment balance</span>
+              <span>= Investment left after all spending</span>
               <span className="tabular-nums whitespace-nowrap">{formatCurrency(summary.available_balance)}</span>
             </div>
           </div>
